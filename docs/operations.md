@@ -4,7 +4,7 @@ Start with the [README](../README.md) to set up a repository. See the [Telegram 
 
 ## Dashboard
 
-`yarn cli dashboard --config symphony.config.yml` serves the read-only dashboard on `127.0.0.1` as a standalone process. `yarn dev` starts both the dashboard and the orchestrator. The dashboard reads local state:
+`yarn cli dashboard --config symphony.config.yml` serves the read-only dashboard on `127.0.0.1` as a standalone process. `yarn dev` starts both the dashboard and the orchestrator. For macOS background operation, adapt [`ops/com.mangoappstudio.symphony-dashboard.plist.example`](../ops/com.mangoappstudio.symphony-dashboard.plist.example) the same way as the orchestrator service and load it with `launchctl bootstrap gui/$(id -u) /absolute/path/to/the.plist`; it keeps the dashboard on port 3766 across reboots. The dashboard reads local state:
 
 - each slot's `.symphony/run.json` and `.symphony/runs/*/` session artifacts, preparation leases in `.symphony/preparations/`, and loop state under `_loops/`;
 - `.symphony/epics.json`, `.symphony/episodes.sqlite` (opened read-only, bounded queries), `.symphony/storage-status.json`, and `.symphony/storage-maintenance.json` in each workspace root;
