@@ -12,6 +12,40 @@ const exec = promisify(execFile);
 const git = async (cwd: string, ...args: string[]) => (await exec('git', args, { cwd, timeout: 15_000 })).stdout.trim();
 const exists = (file: string) => fs.lstat(file).then(() => true, () => false);
 
+/**
+ * Linked worktrees only need HEAD accounted for remotely. Legacy clones must have every local
+ * branch and tag accounted for, but release tags often point at commits that no remote branch
+ * reaches (squash-merged release commits), so a tag the remote already holds at the same object
+ * is treated as published. The remote lookup never fetches; if it fails, the clone stays protected.
+ */
+async function hasUnpublishedCommits(workspace: string, linked: boolean): Promise<boolean> {
+  const revs = linked ? ['HEAD'] : ['HEAD', '--branches', '--tags'];
+  if (!(await git(workspace, 'rev-list', ...revs, '--not', '--remotes'))) return false;
+  if (linked) return true;
+  const published = await publishedTagRefs(workspace);
+  if (published === null || published.length === 0) return true;
+  return Boolean(await git(workspace, 'rev-list', ...revs, '--not', '--remotes', ...published));
+}
+
+/** Local tag refs whose object the remote holds under the same name; null when the remote cannot be read. */
+async function publishedTagRefs(workspace: string): Promise<string[] | null> {
+  try {
+    const remote = new Map<string, string>();
+    for (const line of (await git(workspace, 'ls-remote', '--tags', '--refs', 'origin')).split('\n')) {
+      const [sha, ref] = line.split('\t');
+      if (sha && ref) remote.set(ref, sha);
+    }
+    const published: string[] = [];
+    for (const line of (await git(workspace, 'show-ref', '--tags').catch(() => '')).split('\n')) {
+      const [sha, ref] = line.split(' ');
+      if (sha && ref && remote.get(ref) === sha) published.push(ref);
+    }
+    return published;
+  } catch {
+    return null;
+  }
+}
+
 /** All local branches must be represented in remote-tracking refs. Never fetch or reset here. */
 export async function disposableCheckout(workspace: string, config?: Pick<WorkspaceConfig, 'root' | 'generated_outputs'>): Promise<boolean> {
   try {
@@ -33,7 +67,7 @@ export async function disposableCheckout(workspace: string, config?: Pick<Worksp
     for (const marker of ['MERGE_HEAD', 'REBASE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply']) {
       if (await exists(path.resolve(workspace, await git(workspace, 'rev-parse', '--git-path', marker)))) return false;
     }
-    if (await git(workspace, 'rev-list', 'HEAD', ...(linked ? [] : ['--branches', '--tags']), '--not', '--remotes')) return false;
+    if (await hasUnpublishedCommits(workspace, linked)) return false;
     // Only known generated ignored directories may disappear with the checkout.
     const { stdout: ignored } = await exec('git', ['ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '-z'], { cwd: workspace, timeout: 15_000 });
     for (const name of ignored.split('\0').filter(Boolean)) {

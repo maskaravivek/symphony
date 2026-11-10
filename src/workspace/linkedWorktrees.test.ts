@@ -167,6 +167,28 @@ test('clean legacy clones migrate without copying or discarding dependency insta
 });
 
 
+test('legacy clones with tags the remote already holds are disposable; local-only tags still protect', async t => {
+  const { config, root, slot } = await fixture(t);
+  const remote = path.join(root, 'remote.git');
+  await fs.mkdir(config.root, { recursive: true });
+  await git(config.root, 'clone', remote, slot);
+  await git(slot, 'config', 'user.email', 'test@example.com'); await git(slot, 'config', 'user.name', 'Test');
+  // A release commit that no branch keeps: tag it, publish the tag, then move the branch back.
+  await fs.writeFile(path.join(slot, 'source.txt'), 'release');
+  await git(slot, 'commit', '-qam', 'chore(release): publish');
+  await git(slot, 'tag', 'sdk-v1.0.0');
+  await git(slot, 'push', '-q', 'origin', 'sdk-v1.0.0');
+  await git(slot, 'reset', '-q', '--hard', 'origin/main');
+  assert.equal(await disposableCheckout(slot), true, 'a published tag is not unpublished work');
+  await git(slot, 'tag', 'alias', 'sdk-v1.0.0');
+  assert.equal(await disposableCheckout(slot), true, 'a local tag on a published commit is not unpublished work');
+  await fs.writeFile(path.join(slot, 'source.txt'), 'unreleased');
+  await git(slot, 'commit', '-qam', 'chore(release): unpublished');
+  await git(slot, 'tag', 'sdk-v1.1.0');
+  await git(slot, 'reset', '-q', '--hard', 'origin/main');
+  assert.equal(await disposableCheckout(slot), false, 'a tag on a commit the remote lacks still protects the clone');
+});
+
 test('task checkout releases a branch retained by an idle warm slot but protects unfinished work', async t => {
   const { config, slot } = await fixture(t), second = path.join(config.root, '_pool_2');
   await ensureLinkedWorktree(config, slot);
