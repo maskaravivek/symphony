@@ -202,6 +202,8 @@ function repoAttention(local: RepoLocalState, now: Date): AttentionItem[] {
   const nowMs = now.getTime();
 
   for (const loop of local.loops) {
+    // A disabled loop will not run again, so its last outcome is history rather than something to act on.
+    if (!loop.enabled) continue;
     if (loop.status === 'failed') {
       items.push(
         attentionItem({
@@ -351,10 +353,35 @@ function mergeBlockedAttention(local: RepoLocalState, nowMs: number): AttentionI
   return items;
 }
 
+const WAITING_REASONS = new Set<AttentionReason>(['waiting_human', 'ready_for_review']);
+
+/**
+ * A PR that is waiting for a human and is also merge-blocked is one situation, not two.
+ * Keep the waiting item and carry the merge-block reason in its detail.
+ */
+function foldMergeBlocks(items: AttentionItem[]): AttentionItem[] {
+  const waiting = new Map<string, AttentionItem>();
+  for (const item of items) if (item.task_key && WAITING_REASONS.has(item.reason)) waiting.set(item.task_key, item);
+  const folded: AttentionItem[] = [];
+  for (const item of items) {
+    const target = item.reason === 'merge_blocked' && item.task_key ? waiting.get(item.task_key) : undefined;
+    if (!target) {
+      folded.push(item);
+      continue;
+    }
+    const reason = item.detail ? `merge blocked: ${item.detail}` : 'merge blocked';
+    target.detail = target.detail ? `${target.detail} · ${reason}` : reason;
+    target.pr_number ??= item.pr_number;
+    target.pr_url ??= item.pr_url;
+    if (item.since && (!target.since || item.since > target.since)) target.since = item.since;
+  }
+  return folded;
+}
+
 /** bad → warn → unknown → ok, newest first within a level; `orchestrator_down` always leads. */
 export function sortAttention(items: AttentionItem[]): AttentionItem[] {
   const unique = new Map<string, AttentionItem>();
-  for (const item of items) if (!unique.has(item.id)) unique.set(item.id, item);
+  for (const item of foldMergeBlocks(items)) if (!unique.has(item.id)) unique.set(item.id, item);
   const pinned = (item: AttentionItem) => (item.reason === 'orchestrator_down' ? 1 : 0);
   return [...unique.values()].sort(
     (a, b) => pinned(b) - pinned(a) || levelRank(b.level) - levelRank(a.level) || (b.since ?? '').localeCompare(a.since ?? ''),

@@ -141,3 +141,36 @@ test('GitHub enrichment comes from the cache and failures surface as github_back
   assert.ok(degraded.attention.some((item) => item.reason === 'github_backoff'));
   assert.equal(degraded.running[0]!.title, 'Issue 1', 'falls back to local titles');
 });
+
+test('a merge block folds into the task that is already waiting for a human', () => {
+  const base = { repo_id: 'x', issue_number: 1, issue_url: null, workspace_path: null } as const;
+  const waiting = {
+    ...base, id: 'waiting_human:x/1', reason: 'waiting_human' as const, level: 'ok' as const, task_key: 'x/1',
+    title: '#1 Fix login: waiting for human', detail: 'PR #5', pr_number: 5, pr_url: null, since: '2026-01-01',
+  };
+  const blocked = {
+    ...base, id: 'merge_blocked:x:5', reason: 'merge_blocked' as const, level: 'warn' as const, task_key: 'x/1',
+    title: 'PR #5 Fix login: merge blocked', detail: 'required verification evidence is missing: test', pr_number: 5, pr_url: 'https://example.test/pr/5', since: '2026-01-02',
+  };
+  const other = { ...blocked, id: 'merge_blocked:x:6', task_key: 'x/2', pr_number: 6 };
+  const sorted = sortAttention([waiting, blocked, other]);
+  assert.deepEqual(sorted.map((item) => item.id), ['merge_blocked:x:6', 'waiting_human:x/1']);
+  const folded = sorted.find((item) => item.id === 'waiting_human:x/1')!;
+  assert.equal(folded.detail, 'PR #5 · merge blocked: required verification evidence is missing: test');
+  assert.equal(folded.pr_url, 'https://example.test/pr/5');
+  assert.equal(folded.since, '2026-01-02');
+});
+
+test('disabled loops never raise attention or repo flags, even after a failure', async () => {
+  const fixture = await createDashboardFixture();
+  const workflow = await fs.readFile(fixture.workflowPath, 'utf8');
+  await fs.writeFile(fixture.workflowPath, workflow.replace('    prompt: Tidy up\n', '    prompt: Tidy up\n    enabled: false\n'), 'utf8');
+  const loopRun = path.join(fixture.workspaceRoot, '_loops', 'daily', '.symphony', 'run.json');
+  const state = JSON.parse(await fs.readFile(loopRun, 'utf8')) as Record<string, unknown>;
+  await fs.writeFile(loopRun, JSON.stringify({ ...state, status: 'failed', last_error: 'exit 1', updated_at: FIXTURE_NOW.toISOString() }), 'utf8');
+
+  const sources = await resolveDashboardSources({ config: fixture.configPath, fresh: true });
+  const overview = await loadOverviewState(sources, { now: FIXTURE_NOW });
+  assert.equal(overview.attention.some((item) => item.reason === 'loop_failed'), false);
+  assert.equal(overview.repos[0]!.flags.some((flag) => flag.kind === 'loop_failed'), false);
+});

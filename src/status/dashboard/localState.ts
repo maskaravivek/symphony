@@ -926,7 +926,7 @@ export async function loadRepoLocalState(source: DashboardRepoSource, options: L
   if (exhausted.length > 0) {
     flags.push({ kind: 'retry_exhausted', level: 'bad', message: `${exhausted.length} task${exhausted.length === 1 ? '' : 's'} exhausted retries`, count: exhausted.length, since: null });
   }
-  const failedLoops = loops.filter((loop) => loop.status === 'failed');
+  const failedLoops = loops.filter((loop) => loop.enabled && loop.status === 'failed');
   if (failedLoops.length > 0) {
     flags.push({ kind: 'loop_failed', level: 'warn', message: `Loop failed: ${failedLoops.map((loop) => loop.loop_id).join(', ')}`, count: failedLoops.length, since: null });
   }
