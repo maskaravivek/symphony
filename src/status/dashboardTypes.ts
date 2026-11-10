@@ -417,9 +417,13 @@ export interface TaskSummary {
   retry_reason: string | null;
   pause_reason: string | null;
   workspace_path: string | null;
-  /** True only for running/preparing tasks whose state has not changed for longer than stale_after_ms. */
+  /** True only for running tasks with no observed activity for longer than stale_after_ms, or whose worker process is gone. */
   stale: boolean;
   epic_progress: string | null;
+  /** Newest of run-state update, agent log mtime, and provider output_log mtime (running tasks only). */
+  last_activity_at?: string | null;
+  /** For agent-running tasks with a recorded worker pid: whether that process still exists. */
+  worker_alive?: boolean | null;
 }
 
 export interface EpisodeEventSummary {

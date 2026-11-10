@@ -159,9 +159,10 @@ function taskAttention(local: RepoLocalState): AttentionItem[] {
           ...base,
           id: `stale_run:${task.task_key}`,
           reason: 'stale_run',
-          level: 'warn',
-          title: `${taskLabel(task)}: no run-state update for a while`,
-          detail: `Status ${task.status}; last updated ${task.updated_at}`,
+          level: task.worker_alive === false ? 'bad' : 'warn',
+          title: `${taskLabel(task)}: ${task.worker_alive === false ? 'worker process is gone' : 'no activity for a while'}`,
+          detail: `Status ${task.status}; last activity ${task.last_activity_at ?? task.updated_at}${task.worker_alive === true ? '; worker process is alive' : ''}`,
+          since: task.last_activity_at ?? task.updated_at,
         }),
       );
     }
@@ -413,7 +414,7 @@ async function runningTasks(locals: RepoLocalState[], access: ArtifactAccess, no
         started_at: startedAt,
         elapsed_ms: Number.isFinite(startedMs) ? Math.max(0, now.getTime() - startedMs) : null,
         last_activity: null,
-        last_activity_at: null,
+        last_activity_at: task.last_activity_at ?? null,
         usage: null,
         pr_number: task.pr_number,
         pr_url: task.pr_url,
@@ -432,7 +433,7 @@ async function runningTasks(locals: RepoLocalState[], access: ArtifactAccess, no
         overviewAgentUsage(access, log),
       ]);
       task.last_activity = activity?.text ?? null;
-      task.last_activity_at = activity?.at ?? null;
+      task.last_activity_at = activity?.at ?? task.last_activity_at;
       task.usage = usage;
     }),
   );

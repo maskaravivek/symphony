@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
 
@@ -81,6 +82,50 @@ test('only running tasks past stale_after_ms are stale', async () => {
   const fixture = await createDashboardFixture();
   const sources = await resolveDashboardSources({ config: fixture.configPath, fresh: true });
   const later = new Date(FIXTURE_NOW.getTime() + 60 * 60_000);
+  const quiet = new Date(FIXTURE_NOW.getTime() - 5 * 60_000);
+  await fs.utimes(path.join(fixture.sessionDir, 'agent.jsonl'), quiet, quiet);
   const local = await loadRepoLocalState(sources.repos[0]!, { now: later });
   assert.deepEqual(local.tasks.filter((task) => task.stale).map((task) => task.task_key), ['x/1']);
+  const activity = Date.parse(local.tasks.find((task) => task.task_key === 'x/1')!.last_activity_at!);
+  assert.ok(activity >= quiet.getTime() && activity <= FIXTURE_NOW.getTime(), 'activity is the newest of run state and log mtime');
+});
+
+test('a running task is not stale while its agent log or provider output log is still being written', async () => {
+  const fixture = await createDashboardFixture();
+  const sources = await resolveDashboardSources({ config: fixture.configPath, fresh: true });
+  const later = new Date(FIXTURE_NOW.getTime() + 60 * 60_000);
+  const recent = new Date(later.getTime() - 60_000);
+  await fs.utimes(path.join(fixture.sessionDir, 'agent.jsonl'), recent, recent);
+  let local = await loadRepoLocalState(sources.repos[0]!, { now: later });
+  let task = local.tasks.find((entry) => entry.task_key === 'x/1')!;
+  assert.equal(task.stale, false, 'agent log activity counts');
+  assert.equal(task.last_activity_at, recent.toISOString());
+
+  // A silent agent log but a provider output_log that was just written (the tee target in Claude pipelines).
+  const quiet = new Date(FIXTURE_NOW.getTime() - 5 * 60_000);
+  await fs.utimes(path.join(fixture.sessionDir, 'agent.jsonl'), quiet, quiet);
+  const running = local.runs.find((run) => run.issue_number === 1)!;
+  const outputLog = sources.repos[0]!.config!.agents.providers[running.agent_provider!]!.output_log;
+  const logPath = path.join(running.workspace_path, outputLog);
+  await fs.mkdir(path.dirname(logPath), { recursive: true });
+  await fs.writeFile(logPath, '{}\n');
+  await fs.utimes(logPath, recent, recent);
+  local = await loadRepoLocalState(sources.repos[0]!, { now: later });
+  task = local.tasks.find((entry) => entry.task_key === 'x/1')!;
+  assert.equal(task.stale, false, 'provider output_log activity counts');
+});
+
+test('a running task whose worker process is gone is stale regardless of recent activity', async () => {
+  const fixture = await createDashboardFixture();
+  const sources = await resolveDashboardSources({ config: fixture.configPath, fresh: true });
+  const run = sources.repos[0]!.workspace_root!;
+  const runPath = path.join(run, '_pool_1', '.symphony', 'run.json');
+  const state = JSON.parse(await fs.readFile(runPath, 'utf8')) as Record<string, unknown>;
+  assert.equal(state.status, 'agent-running');
+  // PID 2^22-1 is above the macOS/Linux default pid ceiling, so it cannot be a live process.
+  await fs.writeFile(runPath, JSON.stringify({ ...state, worker_pid: 4194303 }), 'utf8');
+  const local = await loadRepoLocalState(sources.repos[0]!, { now: FIXTURE_NOW });
+  const task = local.tasks.find((entry) => entry.task_key === 'x/1')!;
+  assert.equal(task.worker_alive, false);
+  assert.equal(task.stale, true);
 });

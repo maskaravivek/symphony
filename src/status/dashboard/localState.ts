@@ -216,10 +216,49 @@ function withGithub(state: RunState, meta: GithubIssueMeta | undefined): RunStat
   };
 }
 
-function isStale(lifecycle: TaskLifecycle, updatedAt: string, now: Date, staleAfterMs: number): boolean {
+function isStale(lifecycle: TaskLifecycle, activityAt: string, now: Date, staleAfterMs: number, workerAlive: boolean | null = null): boolean {
   if (lifecycle !== 'running') return false;
-  const updatedMs = Date.parse(updatedAt);
-  return Number.isFinite(updatedMs) && now.getTime() - updatedMs > staleAfterMs;
+  if (workerAlive === false) return true;
+  const activityMs = Date.parse(activityAt);
+  return Number.isFinite(activityMs) && now.getTime() - activityMs > staleAfterMs;
+}
+
+function isProcessAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
+/** Null unless the run claims a live worker; the orchestrator reconciles dead workers on its next tick. */
+function workerAliveFor(state: RunState): boolean | null {
+  if (state.status !== 'agent-running' || !state.worker_pid || state.worker_pid <= 0) return null;
+  return isProcessAlive(state.worker_pid);
+}
+
+async function mtimeIso(file: string | null | undefined): Promise<string | null> {
+  if (!file) return null;
+  try {
+    return (await fs.stat(file)).mtime.toISOString();
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Symphony only rewrites run.json at state transitions, so a long agent turn looks idle there.
+ * Treat the agent log and the provider's configured output_log as activity too.
+ */
+async function lastActivityFor(state: RunState, config: NonNullable<DashboardRepoSource['config']>): Promise<string> {
+  const outputLog = state.agent_provider ? config.agents.providers[state.agent_provider]?.output_log : undefined;
+  const candidates = [
+    state.updated_at,
+    await mtimeIso(state.agent_log_path ?? state.agent_output_path ?? state.codex_jsonl_path),
+    await mtimeIso(outputLog && state.workspace_path ? path.resolve(state.workspace_path, outputLog) : null),
+  ];
+  return candidates.filter((value): value is string => Boolean(value) && Number.isFinite(Date.parse(value!))).sort().pop() ?? state.updated_at;
 }
 
 function kindFor(state: RunState, isPullRequest: boolean): TaskKind {
@@ -583,9 +622,18 @@ export async function loadRepoLocalState(source: DashboardRepoSource, options: L
         epic_progress: a.epic_progress ?? b.epic_progress,
         updated_at: a.updated_at >= b.updated_at ? a.updated_at : b.updated_at,
         stale: a.stale,
+        last_activity_at: a.last_activity_at ?? b.last_activity_at ?? null,
+        worker_alive: a.worker_alive ?? b.worker_alive ?? null,
       },
     });
   };
+
+  const activity = new Map<string, string>();
+  await Promise.all(
+    [...runs, ...loopRuns.values()]
+      .filter((state) => isRunningStatus(state.status))
+      .map(async (state) => activity.set(state.workspace_path, await lastActivityFor(state, config))),
+  );
 
   for (const local of runs) {
     const state = local.issue_number !== null ? withGithub(local, github?.issues.get(local.issue_number)) : local;
@@ -622,8 +670,10 @@ export async function loadRepoLocalState(source: DashboardRepoSource, options: L
         retry_reason: state.retry_reason ?? null,
         pause_reason: state.pause_reason ?? null,
         workspace_path: state.workspace_path,
-        stale: isStale(lifecycle, local.updated_at, now, staleAfterMs),
+        stale: isStale(lifecycle, activity.get(local.workspace_path) ?? local.updated_at, now, staleAfterMs, workerAliveFor(local)),
         epic_progress: null,
+        last_activity_at: activity.get(local.workspace_path) ?? null,
+        worker_alive: workerAliveFor(local),
       },
     });
   }
@@ -668,8 +718,10 @@ export async function loadRepoLocalState(source: DashboardRepoSource, options: L
         retry_reason: state?.retry_reason ?? null,
         pause_reason: loop.pause_reason,
         workspace_path: loop.workspace_path,
-        stale: state ? isStale(lifecycle, state.updated_at, now, staleAfterMs) : false,
+        stale: state ? isStale(lifecycle, activity.get(state.workspace_path) ?? state.updated_at, now, staleAfterMs, workerAliveFor(state)) : false,
         epic_progress: null,
+        last_activity_at: state ? (activity.get(state.workspace_path) ?? null) : null,
+        worker_alive: state ? workerAliveFor(state) : null,
       },
     });
   }
