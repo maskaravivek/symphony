@@ -4,6 +4,7 @@ import type {
   AttentionItem,
   AttentionReason,
   HealthLevel,
+  LoopSummary,
   OrchestratorHealth,
   OrchestratorHeartbeat,
   OverviewState,
@@ -461,6 +462,17 @@ export function recentDoneTasks(tasks: TaskSummary[], now: Date): TaskSummary[] 
     .slice(0, RECENT_DONE_LIMIT);
 }
 
+/** Enabled loops ordered by when they next run; a loop with no computable due time sorts last. */
+export function upcomingLoops(loops: LoopSummary[]): LoopSummary[] {
+  const dueMs = (loop: LoopSummary) => {
+    const ms = loop.next_due_at ? Date.parse(loop.next_due_at) : Number.NaN;
+    return Number.isFinite(ms) ? ms : Number.POSITIVE_INFINITY;
+  };
+  return loops
+    .filter((loop) => loop.enabled)
+    .sort((a, b) => dueMs(a) - dueMs(b) || a.repo_id.localeCompare(b.repo_id) || a.loop_id.localeCompare(b.loop_id));
+}
+
 export async function loadOverviewState(sources: DashboardSources, options: ReadModelOptions = {}): Promise<OverviewState> {
   const now = options.now ?? new Date();
   const [locals, heartbeat] = await Promise.all([
@@ -513,5 +525,6 @@ export async function loadOverviewState(sources: DashboardSources, options: Read
     epics,
     upcoming: upcomingTasks(allTasks),
     recent_done: recentDoneTasks(allTasks, now),
+    loops: upcomingLoops(locals.flatMap((local) => local.loops)),
   };
 }

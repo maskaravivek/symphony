@@ -146,7 +146,7 @@ Loop agent failures retry with exponential backoff (10 seconds initially, capped
 
 Loop agents may end with the normal `SYMPHONY_PAUSE` block. The paired Telegram bridge immediately sends the question and accepts a reply to resume that specific invocation. Because loops have no backing GitHub issue, their replies are stored idempotently in the loop's private local run state, not posted as issue comments. Old question replies cannot resume newer sessions, and the bridge rechecks that the loop is still enabled. Resuming a failed invocation explicitly resets its retry budget. `/questions` and `/status` include scheduled loops.
 
-The daily Telegram brief reports scheduled completions, failures, waiting questions and retries separately from implementation work, with loop names and linked follow-ups. These summaries read durable episode events, so they survive workspace cleanup and bridge restarts. Routine loop outcomes do not create individual Telegram messages; questions and exhausted failures that need your action do.
+The dashboard overview lists every enabled loop in a Scheduled panel beside the repositories, soonest next run first, with its interval and last outcome; a loop that is paused on a question or stopped after a failure shows no next run because the orchestrator will not retrigger it until you act. The daily Telegram brief reports scheduled completions, failures, waiting questions and retries separately from implementation work, with loop names and linked follow-ups. These summaries read durable episode events, so they survive workspace cleanup and bridge restarts. Routine loop outcomes do not create individual Telegram messages; questions and exhausted failures that need your action do.
 
 ## Side-project native validation
 

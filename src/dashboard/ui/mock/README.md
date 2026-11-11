@@ -65,5 +65,8 @@ All fixtures are type-checked against `src/status/dashboardTypes.ts` by hand
 (see the UI agent report). Regenerate or edit them by hand; keep shapes exact.
 
 `overview.json` also carries `upcoming` (queued and retrying tasks across
-repositories, retrying first) and `recent_done` (tasks closed in the last
-7 days, newest first), which feed the "Up next" and "Done" sections.
+repositories, retrying first), `recent_done` (tasks closed in the last
+7 days, newest first) and `loops` (7 enabled loops across repositories,
+soonest `next_due_at` first: one paused on a question, one overdue, one
+running, one in retry-wait, one failed, two completed), which feed the
+"Up next", "Done" and side-rail "Scheduled" sections.

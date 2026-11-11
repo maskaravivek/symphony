@@ -314,6 +314,8 @@ export interface OverviewState {
   upcoming: TaskSummary[];
   /** Tasks closed within the recent window, newest first. */
   recent_done: TaskSummary[];
+  /** Enabled scheduled loops across repos, soonest `next_due_at` first (unknown due time last). */
+  loops: LoopSummary[];
 }
 
 // ---------------------------------------------------------------------------

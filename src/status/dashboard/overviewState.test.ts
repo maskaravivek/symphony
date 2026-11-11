@@ -4,9 +4,9 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { DashboardGithubCache } from './githubCache.js';
-import { loadOverviewState, orchestratorHealth, recentDoneTasks, sortAttention, upcomingTasks } from './overviewState.js';
+import { loadOverviewState, orchestratorHealth, recentDoneTasks, sortAttention, upcomingLoops, upcomingTasks } from './overviewState.js';
 import { resolveDashboardSources } from './sources.js';
-import type { TaskSummary } from '../dashboardTypes.js';
+import type { LoopSummary, TaskSummary } from '../dashboardTypes.js';
 import { createDashboardFixture, FIXTURE_NOW } from './testFixtures.js';
 
 test('loadOverviewState builds orchestrator health, attention, running and repo summaries', async () => {
@@ -42,6 +42,39 @@ test('loadOverviewState builds orchestrator health, attention, running and repo 
   assert.ok(Array.isArray(overview.upcoming));
   assert.ok(Array.isArray(overview.recent_done));
   assert.ok(overview.recent_done.every((task) => task.lifecycle === 'closed'));
+
+  assert.deepEqual(overview.loops.map((loop) => loop.loop_id), ['daily']);
+  assert.equal(overview.loops[0]!.enabled, true);
+  assert.equal(overview.loops[0]!.next_due_at, new Date(FIXTURE_NOW.getTime() - 70 * 60_000 + 86_400_000).toISOString());
+});
+
+test('a paused or failed loop run state clears next_due_at, since the orchestrator will not retrigger it', async () => {
+  const fixture = await createDashboardFixture();
+  const loopRun = path.join(fixture.workspaceRoot, '_loops', 'daily', '.symphony', 'run.json');
+  const state = JSON.parse(await fs.readFile(loopRun, 'utf8')) as Record<string, unknown>;
+  await fs.writeFile(loopRun, JSON.stringify({ ...state, status: 'failed', last_error: 'exit 1', updated_at: FIXTURE_NOW.toISOString() }), 'utf8');
+  const sources = await resolveDashboardSources({ config: fixture.configPath, fresh: true });
+  const overview = await loadOverviewState(sources, { now: FIXTURE_NOW });
+  assert.equal(overview.loops.length, 1);
+  assert.equal(overview.loops[0]!.status, 'failed');
+  assert.equal(overview.loops[0]!.next_due_at, null);
+});
+
+test('upcomingLoops lists enabled loops soonest first and drops disabled ones', () => {
+  const loop = (overrides: Partial<LoopSummary>): LoopSummary => ({
+    task_key: 'x/loop/a', repo_id: 'x', loop_id: 'a', status: 'completed', enabled: true, interval_ms: 86_400_000,
+    last_started_at: null, last_finished_at: null, next_due_at: null, last_outcome: null, attempt: null, pause_reason: null, last_error: null,
+    workspace_path: '/w/_loops/a', artifacts: { prompt: null, agent_log: null, agent_stderr: null, last_message: null, verification: null, manifest: null },
+    ...overrides,
+  });
+  const loops = [
+    loop({ task_key: 'x/loop/later', loop_id: 'later', next_due_at: '2026-01-06T10:00:00.000Z' }),
+    loop({ task_key: 'x/loop/question', loop_id: 'question', status: 'paused', pause_reason: 'needs input', next_due_at: null }),
+    loop({ task_key: 'y/loop/soon', repo_id: 'y', loop_id: 'soon', next_due_at: '2026-01-06T01:00:00.000Z' }),
+    loop({ task_key: 'x/loop/off', loop_id: 'off', enabled: false, next_due_at: '2026-01-05T00:00:00.000Z' }),
+    loop({ task_key: 'x/loop/running', loop_id: 'running', status: 'agent-running', next_due_at: '2026-01-06T01:00:00.000Z' }),
+  ];
+  assert.deepEqual(upcomingLoops(loops).map((entry) => entry.task_key), ['x/loop/running', 'y/loop/soon', 'x/loop/later', 'x/loop/question']);
 });
 
 test('upcoming and recent_done pick the right lifecycles in dispatch and recency order', () => {

@@ -389,8 +389,9 @@ function loopSummaryFor(
   // The orchestrator schedules from the latest trigger, falling back to the run's start.
   const lastTrigger = activity.triggered?.created_at ?? lastStarted;
   const lastTriggerMs = lastTrigger ? Date.parse(lastTrigger) : Number.NaN;
+  // A paused or failed run state stops the schedule until a person answers or resumes the loop.
   let nextDue: string | null = null;
-  if (loop.enabled && intervalMs !== null) {
+  if (loop.enabled && intervalMs !== null && !(state && (state.status === 'paused' || state.status === 'failed'))) {
     nextDue = Number.isFinite(lastTriggerMs) ? new Date(lastTriggerMs + intervalMs).toISOString() : now.toISOString();
     if (state?.status === 'retry-wait' && state.retry_not_before) nextDue = state.retry_not_before;
   }

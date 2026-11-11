@@ -1,12 +1,12 @@
 // Overview: what is waiting on me, what is stuck, what is in progress, what is
-// next, what got done. Repositories and epics sit in a side rail.
+// next, what got done. Repositories, scheduled loops and epics sit in a side rail.
 
-import { h } from '../lib/dom.js';
+import { h, timeEl } from '../lib/dom.js';
 import {
   section, asyncBody, attentionRows, noticeList, rowList, runningRow, upcomingRow, doneRow, stat, statStrip, jumpTo,
   searchControl, selectControl, toolbar, emptyBlock, limited, dot, flagSummary, meter, taskLink, repoChip,
 } from '../lib/components.js';
-import { matchesQuery, attentionLabel, attentionGroup, taskRef, isPollStale } from '../lib/format.js';
+import { matchesQuery, attentionLabel, attentionGroup, taskRef, isPollStale, duration, parseTime, absTime, codeLabel } from '../lib/format.js';
 import { repoHref } from '../lib/router.js';
 import { isAbort } from '../lib/api.js';
 
@@ -27,7 +27,18 @@ export function filterOverview(data, { q = '', repo = '' } = {}) {
     repoOk(r.repo_id) &&
     (!q.trim() || touched.has(r.repo_id) || matchesQuery([r.repo_id, r.owner, r.repo, r.owner && r.repo ? `${r.owner}/${r.repo}` : null], q)));
   const epics = data.epics.filter((e) => repoOk(e.repo_id) && matchesQuery([e.repo_id, e.issue_number, e.issue_identifier, e.title], q));
-  return { attention, running, upcoming, done, repos, epics };
+  const loops = (data.loops ?? []).filter((l) => repoOk(l.repo_id) && matchesQuery([l.repo_id, l.loop_id, l.status, l.last_outcome, 'loop'], q));
+  return { attention, running, upcoming, done, repos, epics, loops };
+}
+
+/** Status dot tone and one-line state for a scheduled loop. */
+export function loopState(l) {
+  if (l.status === 'paused') return { tone: 'warn', label: 'waiting for your answer', pulse: false };
+  if (l.status === 'failed') return { tone: 'bad', label: 'last run failed', pulse: false };
+  if (l.status === 'retry-wait') return { tone: 'warn', label: `retrying${l.attempt != null ? ` · attempt ${l.attempt + 1}` : ''}`, pulse: false };
+  if (['preparing', 'reserved', 'agent-running', 'finalizing', 'running'].includes(l.status)) return { tone: 'accent', label: 'running now', pulse: true };
+  if (l.status === 'never-run' && !l.last_started_at) return { tone: 'neutral', label: 'never run', pulse: false };
+  return { tone: 'neutral', label: null, pulse: false };
 }
 
 /** Split attention items into what a person must do, what is stuck, and quiet capacity notices. */
@@ -106,6 +117,9 @@ export function createOverviewPage(ctx) {
             { key: 'repos', title: 'Repositories', count: view ? view.repos.length : null },
             sub((v) => repoList(v.repos, data.orchestrator.polling_interval_ms), 6),
           ),
+          view && view.loops.length
+            ? section({ key: 'scheduled', title: 'Scheduled', count: view.loops.length }, limited('ov-loops', view.loops, 6, loopList, { noun: 'loop' }))
+            : null,
           view && view.epics.length
             ? section({ key: 'epics', title: 'Epics', count: view.epics.length }, epicRows(view.epics))
             : null,
@@ -151,6 +165,48 @@ function repoList(repos, pollMs) {
         r.enabled && (r.flags.length || stale)
           ? h('span.repo-row-flags', flagSummary(stale && !r.flags.some((f) => f.kind === 'stale_poll' || f.kind === 'no_heartbeat') ? [{ kind: 'stale_poll', level: 'warn', message: 'Last poll is older than expected' }, ...r.flags] : r.flags))
           : null,
+      );
+    }),
+  );
+}
+
+/** Compact side-rail list of enabled loops: when each next runs, how often, and its last outcome. */
+export function loopList(loops, { showRepo = true, now = Date.now() } = {}) {
+  if (!loops.length) return emptyBlock('No loops scheduled');
+  return h(
+    'ul.loop-list',
+    { 'aria-label': 'Scheduled loops' },
+    loops.map((l) => {
+      const state = loopState(l);
+      const dueMs = parseTime(l.next_due_at);
+      const running = state.pulse;
+      const overdue = !running && dueMs != null && dueMs <= now;
+      return h(
+        'li.loop-item',
+        { key: l.task_key },
+        dot(state.tone, state.label ?? 'Scheduled', { pulse: state.pulse }),
+        taskLink(l.task_key, l.loop_id, { className: 'loop-item-name', title: `Open loop ${l.loop_id}` }),
+        running
+          ? h('span.loop-item-when', { title: l.next_due_at ? `Next run due ${absTime(l.next_due_at)}` : null }, 'running')
+          : overdue
+            ? h('span.loop-item-when.tone-text-warn', { title: `Was due ${absTime(l.next_due_at)}; waits for a free agent slot` }, 'due now')
+            : dueMs != null
+              ? timeEl(l.next_due_at, { className: 'loop-item-when' })
+              : l.status === 'paused'
+                ? h('span.loop-item-when.muted', { title: 'Will not run again until its question is answered' }, 'paused')
+                : l.status === 'failed'
+                  ? h('span.loop-item-when.muted', { title: 'Will not run again until it is resumed' }, 'stopped')
+                  : h('span.loop-item-when.muted', 'no schedule'),
+        h(
+          'span.loop-item-meta',
+          showRepo ? [repoChip(l.repo_id), h('span.sep', '·')] : null,
+          l.interval_ms != null ? `every ${duration(l.interval_ms)}` : 'no interval',
+          state.label
+            ? [h('span.sep', '·'), h('span', { class: state.tone === 'bad' ? 'tone-text-bad' : state.tone === 'warn' ? 'tone-text-warn' : null }, state.label)]
+            : l.last_outcome
+              ? [h('span.sep', '·'), `last run ${codeLabel(l.last_outcome).toLowerCase()} `, timeEl(l.last_finished_at ?? l.last_started_at)]
+              : null,
+        ),
       );
     }),
   );

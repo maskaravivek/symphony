@@ -731,7 +731,7 @@
       "interval_ms": 86400000,
       "last_started_at": "2026-11-10T10:00:00.000Z",
       "last_finished_at": "2026-11-10T10:04:00.000Z",
-      "next_due_at": "2026-11-11T10:00:00.000Z",
+      "next_due_at": null,
       "last_outcome": "failed",
       "attempt": 1,
       "pause_reason": null,
