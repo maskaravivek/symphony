@@ -1,7 +1,7 @@
 // History: weekly outcomes per repo with top reasons.
 
 import { h } from '../lib/dom.js';
-import { section, asyncBody, dataTable, selectControl, field, sparkline, emptyBlock, num, repoChip } from '../lib/components.js';
+import { section, asyncBody, dataTable, selectControl, toolbar, sparkline, emptyBlock, num } from '../lib/components.js';
 import { duration, shortDate, reasonText, absTime } from '../lib/format.js';
 import { isAbort } from '../lib/api.js';
 
@@ -52,12 +52,18 @@ export function createHistoryPage(ctx) {
   function render() {
     const d = st.data;
     ctx.draw(
-      h('header.page-head', h('div.page-head-main', h('h1.page-title', 'History'), subNav('history'))),
       h(
-        'div.filter-bar',
-        field('Window', selectControl({ id: 'history-days', value: String(days()), label: 'Time window', options: WINDOWS.map((n) => ({ value: String(n), label: `Last ${n} days` })), onChange: (v) => ctx.setQuery({ days: v === '28' ? null : v }) })),
-        field('Repository', selectControl({ id: 'history-repo', value: ctx.query.repo ?? '', label: 'Repository', options: repoOptions(ctx, (d?.repos ?? []).map((r) => r.repo_id)), onChange: (v) => ctx.setQuery({ repo: v }) })),
-        d ? h('p.small.muted.filter-note', `${shortDate(d.window.from)} – ${shortDate(d.window.to)}`, h('span.sr-only', ` (${absTime(d.window.from)} to ${absTime(d.window.to)})`)) : null,
+        'header.page-head',
+        h(
+          'div.page-top',
+          h('div.page-head-main', h('h1.page-title', 'History'), subNav('history')),
+          toolbar({
+            label: 'History filters',
+            search: selectControl({ id: 'history-days', value: String(days()), label: 'Time window', options: WINDOWS.map((n) => ({ value: String(n), label: `Last ${n} days` })), onChange: (v) => ctx.setQuery({ days: v === '28' ? null : v }) }),
+            select: selectControl({ id: 'history-repo', value: ctx.query.repo ?? '', label: 'Repository', options: repoOptions(ctx, (d?.repos ?? []).map((r) => r.repo_id)), onChange: (v) => ctx.setQuery({ repo: v }) }),
+            extra: d ? h('span.small.muted', `${shortDate(d.window.from)} – ${shortDate(d.window.to)}`, h('span.sr-only', ` (${absTime(d.window.from)} to ${absTime(d.window.to)})`)) : null,
+          }),
+        ),
       ),
       asyncBody(st, (x) => (x.repos.length ? x.repos.map((r) => repoHistory(r)) : emptyBlock('No history in this window')), { lines: 6, onRetry: () => refresh(null) }),
     );
@@ -103,7 +109,7 @@ function repoHistory(r) {
       title: r.repo_id,
       level: 2,
       description: `${t.merged} merged · ${t.completed} completed · ${t.failed} failed · ${t.retries} retries`,
-      actions: [sparkline(merged, { label: `Merged per week, oldest to newest: ${merged.join(', ')}` }), h('span.small.muted', 'merged/wk'), repoChip(r.repo_id)],
+      actions: [sparkline(merged, { label: `Merged per week, oldest to newest: ${merged.join(', ')}` }), h('span.small.muted', 'merged/wk')],
     },
     h(
       'div.history-body',

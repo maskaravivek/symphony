@@ -63,3 +63,7 @@ and "next run in 4m" stay realistic whenever you open the page.
 
 All fixtures are type-checked against `src/status/dashboardTypes.ts` by hand
 (see the UI agent report). Regenerate or edit them by hand; keep shapes exact.
+
+`overview.json` also carries `upcoming` (queued and retrying tasks across
+repositories, retrying first) and `recent_done` (tasks closed in the last
+7 days, newest first), which feed the "Up next" and "Done" sections.

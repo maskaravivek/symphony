@@ -344,6 +344,9 @@ function toolResultText(content: unknown): string | null {
   return JSON.stringify(content);
 }
 
+/** Claude stream-json system events that carry no information beyond the surrounding tool_use/tool_result items. */
+const CLAUDE_QUIET_SYSTEM = new Set(['dev_intent', 'thinking_tokens', 'task_started', 'task_notification', 'task_updated', 'background_tasks_changed']);
+
 function parseClaudeLine(parser: ChunkParser, line: string): void {
   const parsed = parseJsonLine(line);
   if (!isObject(parsed) || typeof parsed.type !== 'string') {
@@ -358,9 +361,22 @@ function parseClaudeLine(parser: ChunkParser, line: string): void {
       if (subtype === 'init') {
         const model = str(parsed.model);
         parser.push({ at, kind: 'thread', title: model ? `Session started (${model})` : 'Session started', body: str(parsed.session_id), status: null, exit_code: null });
+      } else if (subtype && CLAUDE_QUIET_SYSTEM.has(subtype)) {
+        // Bookkeeping that the tool_use/tool_result pair already covers.
       } else {
         parser.push({ at, kind: 'raw', title: oneLine(`system${subtype ? `: ${subtype}` : ''}`, TITLE_CHARS), body: null, status: null, exit_code: null });
       }
+      return;
+    }
+    case 'tool_progress':
+      // Heartbeats for a long-running tool; the tool item itself stays "running" until its result arrives.
+      return;
+    case 'rate_limit_event': {
+      const info = isObject(parsed.rate_limit_info) ? parsed.rate_limit_info : null;
+      const status = str(info?.status);
+      if (!info || status === 'allowed') return;
+      const resets = typeof info.resetsAt === 'number' ? new Date(info.resetsAt * 1000).toISOString() : null;
+      parser.push({ at, kind: 'error', title: oneLine(`Rate limit ${status ?? 'hit'}${str(info.rateLimitType) ? ` (${str(info.rateLimitType)})` : ''}${resets ? `, resets ${resets}` : ''}`, TITLE_CHARS), body: null, status: null, exit_code: null });
       return;
     }
     case 'assistant': {

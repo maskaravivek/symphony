@@ -1,23 +1,37 @@
-// Repo detail: health, slots, retry queue, loops, PRs, tasks, epics, events.
+// Repo detail: the overview's questions scoped to one repository, plus its
+// loops, pull requests and epics.
 
 import { h, timeEl, disclosure } from '../lib/dom.js';
 import {
-  section, asyncBody, attentionList, dataTable, taskLink, levelTag, levelGlyph, slotTag, loopStatusTag, reasonView,
-  lifecycleTag, extLink, chip, tag, emptyBlock, meter, timeline, searchControl, selectControl, field,
-  errorBlock, num,
+  section, asyncBody, attentionRows, noticeList, rowList, row, runningRow, upcomingRow, doneRow, taskRow, levelTag, dot, tag,
+  loopStatusTag, reasonView, lifecycleTag, extLink, chip, emptyBlock, meter, searchControl, toolbar, errorBlock, limited, taskLink,
 } from '../lib/components.js';
-import {
-  agentLabel, flagLabel, codeLabel, duration, matchesQuery, lifecycleMeta, LIFECYCLES, truncate, isPollStale,
-  taskRef, plural,
-} from '../lib/format.js';
+import { flagLabel, codeLabel, duration, matchesQuery, lifecycleMeta, truncate, isPollStale, taskRef, plural, attentionGroup } from '../lib/format.js';
 import { taskHref } from '../lib/router.js';
 import { isAbort } from '../lib/api.js';
+
+const LIST_LIMIT = 10;
+const LEVEL_TONE = { ok: 'good', warn: 'warn', bad: 'bad', unknown: 'neutral' };
+
+/** Lifecycles already surfaced by the attention list or the main sections. */
+const COVERED = new Set(['running', 'queued', 'retrying', 'closed']);
+
+export function splitRepoTasks(tasks, attention) {
+  const flagged = new Set(attention.map((a) => a.task_key));
+  const running = tasks.filter((t) => t.lifecycle === 'running' && t.kind !== 'epic');
+  const retrying = tasks.filter((t) => t.lifecycle === 'retrying' && t.kind !== 'loop' && t.kind !== 'epic');
+  const queued = tasks.filter((t) => t.lifecycle === 'queued' && t.kind !== 'loop' && t.kind !== 'epic');
+  retrying.sort((a, b) => (a.retry_not_before ?? '').localeCompare(b.retry_not_before ?? '') || a.updated_at.localeCompare(b.updated_at));
+  queued.sort((a, b) => a.updated_at.localeCompare(b.updated_at));
+  const done = tasks.filter((t) => t.lifecycle === 'closed' && t.kind !== 'loop').sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+  const other = tasks.filter((t) => !COVERED.has(t.lifecycle) && t.kind !== 'loop' && t.kind !== 'epic' && !flagged.has(t.task_key));
+  return { running, upcoming: [...retrying, ...queued], done, other };
+}
 
 export function createRepoPage(ctx) {
   const repoId = ctx.params.repoId;
   ctx.setTitle(repoId);
   const st = { data: null, error: null };
-  const events = { older: [], nextBefore: undefined, loading: false, error: null };
 
   async function refresh(change) {
     if (change && change.repo_id && change.repo_id !== repoId) return;
@@ -31,73 +45,59 @@ export function createRepoPage(ctx) {
     render();
   }
 
-  async function loadMoreEvents() {
-    if (events.loading) return;
-    const all = allEvents();
-    const before = events.nextBefore ?? (all.length ? Math.min(...all.map((e) => e.sequence)) : null);
-    events.loading = true;
-    events.error = null;
-    render();
-    try {
-      const page = await ctx.api.get('/api/events', { repo: repoId, before, limit: 50 });
-      const seen = new Set(allEvents().map((e) => e.sequence));
-      events.older.push(...page.events.filter((e) => !seen.has(e.sequence)));
-      events.nextBefore = page.next_before;
-    } catch (error) {
-      if (isAbort(error)) return;
-      events.error = error;
-    } finally {
-      events.loading = false;
-      render();
-    }
-  }
-
-  function allEvents() {
-    const recent = st.data?.recent_events ?? [];
-    const seen = new Set(recent.map((e) => e.sequence));
-    return [...recent, ...events.older.filter((e) => !seen.has(e.sequence))].sort((a, b) => b.sequence - a.sequence);
-  }
-
   function render() {
     const d = st.data;
     const ov = ctx.overview;
-    const attention = ov ? ov.attention.filter((a) => a.repo_id === repoId) : null;
+    const q = ctx.query.q ?? '';
+    const matches = (t) => matchesQuery([t.issue_number, t.issue_identifier, t.title, t.labels, t.feature_labels, t.agent_provider, t.agent_mode, t.loop_id, lifecycleMeta(t.lifecycle).label], q);
+    const attention = ov ? ov.attention.filter((a) => a.repo_id === repoId && matchesQuery([a.issue_number, a.title, a.detail, a.reason, a.pr_number], q)) : null;
+    const groups = { you: [], stuck: [], limits: [] };
+    for (const item of attention ?? []) groups[attentionGroup(item.reason)].push(item);
+    const stalled = new Set((attention ?? []).filter((a) => a.reason === 'stale_run').map((a) => a.task_key));
+    const live = new Map((ov?.running ?? []).map((r) => [r.task_key, r]));
+    const parts = d ? splitRepoTasks(d.tasks.filter(matches), attention ?? []) : null;
     const body = (fn, lines) => asyncBody(st, fn, { onRetry: () => refresh(null), lines });
 
     ctx.draw(
-      header(d, st, ov),
+      header(d, st, ov, q),
       section(
-        { key: 'repo-attention', title: 'Needs attention', count: attention ? attention.length : null },
-        attention ? attentionList(attention, { key: `repo-att-${repoId}`, showRepo: false }) : ctx.overviewError ? errorBlock(ctx.overviewError) : asyncBody({ data: null }, () => null),
+        { key: 'you', title: 'Waiting on you', count: attention ? groups.you.length : null, tone: groups.you.length ? 'you' : null },
+        attention ? attentionRows(groups.you, { key: `repo-you-${repoId}`, showRepo: false, empty: 'Nothing is waiting on you' }) : ctx.overviewError ? errorBlock(ctx.overviewError) : asyncBody({ data: null }, () => null),
       ),
-      section({ key: 'slots', title: 'Workspace slots', count: d ? d.slots.length : null, description: d ? poolLine(d.pool) : null }, body((x) => slotGrid(x.slots))),
+      groups.stuck.length || groups.limits.length
+        ? section(
+            { key: 'stuck', title: 'Stuck or failed', count: groups.stuck.length, tone: groups.stuck.length ? 'stuck' : null },
+            groups.stuck.length ? attentionRows(groups.stuck, { key: `repo-stuck-${repoId}`, showRepo: false }) : null,
+            noticeList(groups.limits, { showRepo: false }),
+          )
+        : null,
+      section(
+        { key: 'running', title: 'In progress', count: parts ? parts.running.length : null },
+        body(() => (parts.running.length
+          ? rowList(parts.running.map((t) => runningRow(live.get(t.task_key) ?? { ...t, status: t.status, started_at: null, elapsed_ms: null, last_activity: null }, { showRepo: false, stalled: stalled.has(t.task_key) || t.stale })), { label: 'Running tasks' })
+          : emptyBlock('No agents running here'))),
+      ),
+      section(
+        { key: 'upcoming', title: 'Up next', count: parts ? parts.upcoming.length : null },
+        body(() => (parts.upcoming.length ? limited(`repo-up-${repoId}`, parts.upcoming, LIST_LIMIT, (rows) => rowList(rows.map((t) => upcomingRow(t, { showRepo: false })), { label: 'Upcoming tasks' }), { noun: 'task' }) : emptyBlock('Nothing queued'))),
+      ),
+      section(
+        { key: 'done', title: 'Done', count: parts ? parts.done.length : null, description: 'most recent' },
+        body(() => (parts.done.length ? limited(`repo-done-${repoId}`, parts.done, LIST_LIMIT, (rows) => rowList(rows.map((t) => doneRow(t, { showRepo: false })), { label: 'Finished tasks' }), { noun: 'task' }) : emptyBlock('Nothing finished yet'))),
+      ),
+      parts && parts.other.length
+        ? section({ key: 'other', title: 'Other open tasks', count: parts.other.length }, rowList(parts.other.map((t) => taskRow(t)), { label: 'Other open tasks' }))
+        : null,
       h(
         'div.cols-2',
-        section({ key: 'retry', title: 'Retry queue', count: d ? d.retry_queue.length : null }, body((x) => retryTable(x.retry_queue, ctx.navigate))),
-        section({ key: 'loops', title: 'Loops', count: d ? d.loops.length : null }, body((x) => loopTable(x.loops, ctx.navigate))),
+        section({ key: 'loops', title: 'Loops', count: d ? d.loops.length : null }, body(() => loopRows(d.loops.filter((l) => matchesQuery([l.loop_id, l.status, l.last_outcome], q)), d.recent_events.length > 0))),
+        section({ key: 'prs', title: 'Pull requests', count: d ? d.pull_requests.length : null }, body(() => prRows(d.pull_requests.filter((p) => matchesQuery([p.number, p.title, p.head_ref, p.issue_number], q))))),
       ),
-      section({ key: 'prs', title: 'Pull requests', count: d ? d.pull_requests.length : null }, body((x) => prTable(x.pull_requests))),
-      section({ key: 'tasks', title: 'Tasks', count: d ? d.tasks.filter((t) => t.lifecycle !== 'closed').length : null }, body((x) => tasksBlock(x.tasks), 6)),
-      h(
-        'div.cols-2',
-        section({ key: 'repo-epics', title: 'Epics', count: d ? d.epics.length : null }, body((x) => epicList(x.epics))),
-        section(
-          { key: 'repo-events', title: 'Recent events', actions: h('a.small', { href: `#/events?repo=${encodeURIComponent(repoId)}` }, 'All events') },
-          body(() => [
-            timeline(allEvents(), { key: `repo-ev-${repoId}`, showTask: true }),
-            events.error ? errorBlock(events.error, loadMoreEvents) : null,
-            events.nextBefore === null
-              ? h('p.small.muted.end-note', 'No older events')
-              : allEvents().length
-                ? h('button.quiet-button.load-more', { type: 'button', disabled: events.loading || null, on: { click: loadMoreEvents } }, events.loading ? 'Loading…' : 'Load more')
-                : null,
-          ]),
-        ),
-      ),
+      d && d.epics.length ? section({ key: 'epics', title: 'Epics', count: d.epics.length }, epicList(d.epics)) : null,
     );
   }
 
-  function header(d, state, ov) {
+  function header(d, state, ov, q) {
     const summary = d ?? ov?.repos.find((r) => r.repo_id === repoId) ?? null;
     const pollMs = ov?.orchestrator.polling_interval_ms;
     return h(
@@ -106,15 +106,21 @@ export function createRepoPage(ctx) {
       h(
         'div.page-head-main',
         h('p.crumbs', h('a', { href: '#/' }, 'Overview'), ' / ', 'Repository'),
-        h('h1.page-title', repoId, summary ? levelTag(summary.level, null, { className: 'title-tag' }) : null),
+        h(
+          'div.page-top',
+          h('h1.page-title', summary ? dot(summary.enabled ? LEVEL_TONE[summary.level] ?? 'neutral' : 'neutral', summary.enabled ? `Health: ${summary.level}` : 'Disabled') : null, repoId, summary && !summary.enabled ? chip('disabled') : null),
+          toolbar({
+            label: 'Filter tasks',
+            search: searchControl({ id: 'repo-search', value: q, placeholder: 'Search  /', label: 'Search tasks', onInput: (v) => ctx.setQuery({ q: v }) }),
+            extra: h('a.small', { href: `#/events?repo=${encodeURIComponent(repoId)}` }, 'Events'),
+          }),
+        ),
         summary
           ? h(
               'div.page-meta',
               summary.owner && summary.repo ? extLink(`https://github.com/${summary.owner}/${summary.repo}`, `${summary.owner}/${summary.repo}`) : null,
-              h('span', h('strong.num', `${summary.capacity.running}/${summary.capacity.max_concurrent_agents}`), ' running'),
-              h('span', { class: isPollStale(summary, pollMs) ? 'stale' : null }, 'Polled ', timeEl(summary.last_poll_at)),
-              summary.enabled ? null : chip('disabled'),
-              h('span.mono.small.muted', { title: summary.workflow_path }, truncate(summary.workflow_path, 60)),
+              h('span', h('strong.num', String(summary.capacity.running)), ` of ${summary.capacity.max_concurrent_agents} agents running`),
+              h('span', { class: isPollStale(summary, pollMs) ? 'stale' : null }, 'polled ', timeEl(summary.last_poll_at)),
             )
           : state.error ? errorBlock(state.error, () => refresh(null)) : null,
       ),
@@ -127,7 +133,7 @@ export function createRepoPage(ctx) {
                 { key: `${f.kind}-${f.message}` },
                 levelTag(f.level, flagLabel(f.kind)),
                 h('span', f.message),
-                f.count != null ? h('span.small.muted', plural(f.count, 'occurrence')) : null,
+                f.count != null && f.count > 1 ? h('span.small.muted', plural(f.count, 'occurrence')) : null,
                 f.since ? h('span.small.muted', 'since ', timeEl(f.since)) : null,
               ),
             ),
@@ -136,80 +142,7 @@ export function createRepoPage(ctx) {
     );
   }
 
-  function tasksBlock(tasks) {
-    const q = ctx.query.q ?? '';
-    const lifecycle = ctx.query.lifecycle ?? '';
-    const matches = (t) =>
-      matchesQuery([t.issue_number, t.issue_identifier, t.title, t.labels, t.feature_labels, t.agent_provider, t.agent_mode, t.loop_id, lifecycleMeta(t.lifecycle).label], q);
-    const open = tasks.filter((t) => t.lifecycle !== 'closed' && (!lifecycle || t.lifecycle === lifecycle) && matches(t));
-    const closed = tasks.filter((t) => t.lifecycle === 'closed' && (!lifecycle || lifecycle === 'closed') && matches(t));
-    const counts = new Map();
-    for (const t of tasks) counts.set(t.lifecycle, (counts.get(t.lifecycle) ?? 0) + 1);
-    const options = [{ value: '', label: 'All lifecycles' }, ...LIFECYCLES.filter((l) => counts.has(l)).map((l) => ({ value: l, label: `${lifecycleMeta(l).label} (${counts.get(l)})` }))];
-    return [
-      h(
-        'div.filter-bar.inline',
-        { role: 'search', 'aria-label': 'Filter tasks' },
-        field('Search tasks', searchControl({ id: 'repo-search', value: q, placeholder: '#issue, title, label, provider…  ( / )', label: 'Search tasks', onInput: (v) => ctx.setQuery({ q: v }) }), { className: 'grow' }),
-        field('Lifecycle', selectControl({ id: 'repo-lifecycle', value: lifecycle, options, label: 'Lifecycle filter', onChange: (v) => ctx.setQuery({ lifecycle: v }) })),
-      ),
-      lifecycle === 'closed' ? null : taskTable(`repo-tasks-${repoId}`, open, ctx.navigate, q || lifecycle ? 'No tasks match the filter' : 'No open tasks'),
-      closed.length
-        ? disclosure(`repo-closed-${repoId}`, { summary: `Closed tasks (${closed.length})`, open: lifecycle === 'closed' }, () => taskTable(`repo-closed-${repoId}`, closed, ctx.navigate, 'No closed tasks'))
-        : null,
-    ];
-  }
-
   return { refresh, render, onOverview: render };
-}
-
-function poolLine(pool) {
-  return `${pool.slots_in_use} in use · ${pool.slots_protected} protected · ${pool.slots_idle} idle · ${pool.slots_total}${pool.slots_max != null ? ` of ${pool.slots_max} max` : ''} slots`;
-}
-
-function slotGrid(slots) {
-  if (!slots.length) return emptyBlock('No workspace slots yet');
-  return h(
-    'ul.slot-grid',
-    slots.map((s) =>
-      h(
-        'li.slot',
-        { key: s.name, class: `slot-${s.state}` },
-        h('div.slot-head', { class: s.name.length > 22 ? 'stacked' : null }, h('code.slot-name', { title: `${s.name}\n${s.path}` }, s.name), slotTag(s.state)),
-        h(
-          'div.slot-task',
-          { title: s.title ? `${s.issue_number != null ? `#${s.issue_number} ` : ''}${s.title}` : null },
-          s.issue_number != null || s.title
-            ? taskLink(s.task_key, [s.issue_number != null ? h('span.ref', `#${s.issue_number}`) : null, ' ', s.title ?? ''])
-            : h('span.muted', s.kind === 'loop' ? 'Loop workspace' : 'No task'),
-        ),
-        s.agent_provider || s.updated_at
-          ? h('div.slot-meta', s.agent_provider ? h('span', agentLabel(s.agent_provider, s.agent_mode)) : null, s.attempt != null ? h('span', `att ${s.attempt}`) : null, s.updated_at ? timeEl(s.updated_at) : null)
-          : null,
-        s.protected_reason ? h('p.slot-note.tone-text-bad', h('span', { 'aria-hidden': 'true' }, '◈ '), s.protected_reason) : null,
-        s.last_error && !s.protected_reason ? h('p.slot-note.tone-text-bad', { title: s.last_error }, truncate(s.last_error, 120)) : null,
-      ),
-    ),
-  );
-}
-
-function retryTable(rows, navigate) {
-  return dataTable({
-    key: 'retry',
-    label: 'Retry queue',
-    rows,
-    rowKey: (r) => r.task_key,
-    rowHref: (r) => taskHref(r.task_key),
-    navigate,
-    empty: 'Nothing waiting to retry',
-    columns: [
-      { id: 'issue', label: 'Issue', cell: (r) => taskLink(r.task_key, `#${r.issue_number}`) },
-      { id: 'attempt', label: 'Attempt', className: 'r', cell: (r) => num(r.attempt, { zeroQuiet: false }) },
-      { id: 'kind', label: 'Failed in', cell: (r) => (r.setup_failure ? tag('◆', 'Setup', 'warn', { title: 'Preparation (checkout/install) failed' }) : tag('▸', 'Agent', 'neutral')) },
-      { id: 'reason', label: 'Reason', className: 'cell-clip', cell: (r) => reasonView(r.reason) },
-      { id: 'next', label: 'Next run', sort: (r) => Date.parse(r.next_run_at), cell: (r) => timeEl(r.next_run_at) },
-    ],
-  });
 }
 
 function loopMarker(l) {
@@ -218,84 +151,70 @@ function loopMarker(l) {
   return tag('‖', 'Paused', 'warn', { title: l.pause_reason });
 }
 
-function loopTable(rows, navigate) {
-  return dataTable({
-    key: 'loops',
-    label: 'Loops',
-    rows,
-    rowKey: (r) => r.task_key,
-    rowHref: (r) => taskHref(r.task_key),
-    navigate,
-    empty: 'No loops configured',
-    columns: [
-      { id: 'loop', label: 'Loop', cell: (l) => [taskLink(l.task_key, l.loop_id), l.enabled ? null : chip('disabled', { className: 'small' })] },
-      { id: 'status', label: 'Status', cell: (l) => [loopStatusTag(l), ' ', loopMarker(l)] },
-      { id: 'outcome', label: 'Last outcome', optional: true, cell: (l) => (l.last_outcome ? h('span', { title: l.last_error ?? l.last_outcome }, codeLabel(l.last_outcome)) : h('span.muted', '—')) },
-      { id: 'last', label: 'Last run', cell: (l) => timeEl(l.last_finished_at ?? l.last_started_at) },
-      { id: 'next', label: 'Next due', cell: (l) => (l.enabled ? timeEl(l.next_due_at) : h('span.muted', '—')) },
-      { id: 'every', label: 'Every', optional: true, className: 'r', cell: (l) => h('span.num', duration(l.interval_ms)) },
-    ],
-  });
+function loopRows(loops, hasHistory) {
+  if (!loops.length) return emptyBlock('No loops configured');
+  return rowList(
+    loops.map((l) =>
+      row({
+        key: l.task_key,
+        className: 'loop-row',
+        lead: loopStatusTag(l, { hasHistory }),
+        title: l.loop_id,
+        titleHref: taskHref(l.task_key),
+        side: [
+          loopMarker(l),
+          l.enabled ? h('span.row-when', { title: l.next_due_at ? `Next run due ${l.next_due_at}` : null }, 'next ', timeEl(l.next_due_at)) : h('span.row-when.muted', 'disabled'),
+          l.interval_ms != null ? h('span.row-when.muted', `every ${duration(l.interval_ms)}`) : null,
+        ],
+        sub: l.pause_reason
+          ? reasonView(l.pause_reason)
+          : l.last_error
+            ? h('span.tone-text-bad', { title: l.last_error }, truncate(l.last_error, 160))
+            : l.last_outcome
+              ? [h('span', `last run ${codeLabel(l.last_outcome).toLowerCase()}`), ' ', timeEl(l.last_finished_at ?? l.last_started_at)]
+              : null,
+      }),
+    ),
+    { label: 'Loops' },
+  );
 }
 
-function prTable(rows) {
-  return dataTable({
-    key: 'prs',
-    label: 'Pull requests',
-    rows,
-    rowKey: (r) => String(r.number),
-    empty: 'No open pull requests tracked',
-    columns: [
-      { id: 'pr', label: 'PR', sort: (r) => r.number, cell: (r) => extLink(r.url, `#${r.number}`) ?? `#${r.number}` },
-      { id: 'title', label: 'Title', cell: (r) => h('span', { title: r.head_ref ? `Branch ${r.head_ref}` : null }, r.title ?? r.head_ref ?? '—') },
-      { id: 'issue', label: 'Issue', cell: (r) => (r.issue_number != null ? taskLink(r.task_key, `#${r.issue_number}`) : h('span.muted', '—')) },
-      { id: 'labels', label: 'Review', optional: true, cell: (r) => (r.review_labels.length ? h('span.flag-list', r.review_labels.map((l) => chip(l.replace(/^symphony-review:/, ''), { title: l }))) : h('span.muted', '—')) },
-      { id: 'claim', label: 'Claim', optional: true, cell: (r) => (r.review_claim_status ? codeLabel(r.review_claim_status) : h('span.muted', '—')) },
-      { id: 'round', label: 'Feedback', className: 'r', cell: (r) => (r.feedback_round != null ? h('span.num', `${r.feedback_round}/${r.max_feedback_rounds ?? '?'}`) : h('span.muted', '—')) },
-      {
-        id: 'blocked', label: 'Merge blocked',
-        cell: (r) => (r.merge_blocked_reasons.length
-          ? h('ul.reason-list', r.merge_blocked_reasons.map((reason) => h('li', levelGlyph('warn'), ' ', reasonView(reason))))
-          : h('span.muted', '—')),
-      },
-      { id: 'assessed', label: 'Assessed', optional: true, cell: (r) => timeEl(r.last_merge_assessment_at) },
-    ],
-  });
+function prState(pr) {
+  if (pr.merge_blocked_reasons.length) return tag('⊘', 'Merge blocked', 'warn');
+  const label = pr.review_labels.map((l) => l.replace(/^symphony-review:/, '')).join(', ');
+  if (label) return tag('◇', codeLabel(label), 'review');
+  if (pr.review_claim_status) return tag('◇', codeLabel(pr.review_claim_status), 'review');
+  return tag('○', 'Open', 'neutral');
 }
 
-export function taskTable(key, rows, navigate, empty) {
-  return dataTable({
-    key,
-    label: 'Tasks',
-    rows,
-    rowKey: (t) => t.task_key,
-    rowHref: (t) => taskHref(t.task_key),
-    navigate,
-    empty,
-    columns: [
-      { id: 'lifecycle', label: 'State', sort: (t) => LIFECYCLES.indexOf(t.lifecycle), cell: (t) => [lifecycleTag(t.lifecycle), t.stale ? [' ', tag('▲', 'Stale', 'warn', { title: 'No state change for longer than the stale threshold' })] : null] },
-      { id: 'issue', label: 'Issue', sort: (t) => t.issue_number ?? -1, cell: (t) => taskLink(t.task_key, taskRef(t)) },
-      {
-        id: 'title', label: 'Title',
-        cell: (t) => h(
-          'span.task-title',
-          h('span', t.title ?? t.issue_identifier),
-          t.epic_progress ? chip(`epic ${t.epic_progress}`, { className: 'small' }) : null,
-          t.last_error ? h('span.err-line', { title: t.last_error }, truncate(t.last_error, 100)) : null,
-        ),
-      },
-      { id: 'agent', label: 'Agent', optional: true, cell: (t) => h('span.small', agentLabel(t.agent_provider, t.agent_mode)) },
-      { id: 'attempt', label: 'Att', title: 'Attempt', className: 'r', optional: true, cell: (t) => num(t.attempt, { zeroQuiet: false }) },
-      { id: 'pr', label: 'PR', cell: (t) => (t.pr_number != null ? extLink(t.pr_url, `#${t.pr_number}`) ?? `#${t.pr_number}` : h('span.muted', '—')) },
-      { id: 'updated', label: 'Updated', sort: (t) => -Date.parse(t.updated_at), cell: (t) => timeEl(t.updated_at) },
-    ],
-  });
+function prRows(prs) {
+  if (!prs.length) return emptyBlock('No open pull requests tracked');
+  return rowList(
+    prs.map((pr) =>
+      row({
+        key: String(pr.number),
+        className: 'pr-row',
+        lead: prState(pr),
+        ref: `#${pr.number}`,
+        title: pr.title ?? pr.head_ref ?? '—',
+        titleHref: pr.url ?? null,
+        side: [
+          pr.issue_number != null ? taskLink(pr.task_key, `issue #${pr.issue_number}`, { className: 'row-pr' }) : null,
+          pr.feedback_round != null ? h('span.row-when.muted', { title: 'Review feedback rounds used' }, `round ${pr.feedback_round}/${pr.max_feedback_rounds ?? '?'}`) : null,
+          h('span.row-when.muted', timeEl(pr.updated_at ?? pr.last_merge_assessment_at)),
+        ],
+        sub: pr.merge_blocked_reasons.length
+          ? pr.merge_blocked_reasons.map((reason, i) => [i ? h('span.sep', '·') : null, reasonView(reason)])
+          : null,
+      }),
+    ),
+    { label: 'Pull requests' },
+  );
 }
 
 function epicList(epics) {
-  if (!epics.length) return emptyBlock('No epics');
   return h(
-    'ul.epic-list.detailed',
+    'ul.epic-list',
     epics.map((e) =>
       h(
         'li.epic-item',
@@ -306,12 +225,11 @@ function epicList(epics) {
             summary: h(
               'span.epic-row',
               h('span.epic-title', h('span.ref', taskRef(e)), ' ', e.title),
-              e.status === 'completed' ? tag('✓', 'Completed', 'good') : tag('▸', 'Coordinating', 'accent'),
-              meter(e.terminal_children, e.total_children, { label: `${e.terminal_children} of ${e.total_children} children done` }),
+              h('span', e.status === 'completed' ? tag('✓', 'Completed', 'good') : null, ' ', meter(e.terminal_children, e.total_children, { label: `${e.terminal_children} of ${e.total_children} children done` })),
             ),
           },
           () => [
-            h('p.small', taskLink(e.task_key, 'Open epic'), ' · ', `${e.open_children} open · updated `, timeEl(e.updated_at)),
+            h('p.small.muted', taskLink(e.task_key, 'Open epic'), ' · ', `${e.open_children} open · updated `, timeEl(e.updated_at)),
             epicChildren(e),
           ],
         ),
@@ -328,10 +246,10 @@ export function epicChildren(epic) {
       h(
         'li.child',
         { key: c.issue_identifier },
-        c.lifecycle ? lifecycleTag(c.lifecycle) : chip(codeLabel(c.state)),
+        c.lifecycle ? lifecycleTag(c.lifecycle, { className: 'small' }) : chip(codeLabel(c.state)),
         c.issue_number != null ? taskLink(`${epic.repo_id}/${c.issue_number}`, `#${c.issue_number}`, { className: 'ref' }) : h('span.ref', c.issue_identifier),
         h('span.child-title', c.title),
-        c.queued ? chip('queued', { className: 'small' }) : null,
+        c.queued ? chip('queued') : null,
         c.skipped_reason ? h('span.small.muted', { title: c.skipped_reason }, `skipped: ${truncate(c.skipped_reason, 60)}`) : null,
         extLink(c.issue_url, 'GitHub', { className: 'small' }),
       ),

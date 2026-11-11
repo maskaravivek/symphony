@@ -7,6 +7,7 @@ import fs from 'node:fs';
 
 import { SymphonyRuntimeError } from '../utils/errors.js';
 import { log, type LogFields } from '../utils/log.js';
+import { killSessionProcesses, SESSION_ENV } from '../utils/processTree.js';
 
 export interface AgentRunOptions {
   command: string;
@@ -56,13 +57,33 @@ function signalProcessGroup(child: ChildProcessByStdio<null, Readable, Readable>
   }
 }
 
+/**
+ * Stops everything the run started that is no longer in its process group (backgrounded
+ * builds, emulators, Gradle and Kotlin daemons) so a dead attempt does not keep competing
+ * with the next one. Best effort; failures are logged, never thrown.
+ */
+async function reapSessionProcesses(sessionId: string | undefined, fields: LogFields): Promise<void> {
+  if (!sessionId) return;
+  try {
+    const { terminated, killed } = await killSessionProcesses(sessionId);
+    if (terminated.length > 0) {
+      log('warn', 'worker_stray_processes_stopped', { ...fields, event: 'worker_stray_processes_stopped', terminated: terminated.length, killed: killed.length, pids: terminated.join(',') });
+    }
+  } catch (error) {
+    log('warn', 'worker_stray_processes_failed', { ...fields, event: 'worker_stray_processes_failed', error: error instanceof Error ? error.message : String(error) });
+  }
+}
+
 async function killProcess(
   child: ChildProcessByStdio<null, Readable, Readable>,
   reason: string,
   fields: LogFields,
 ): Promise<void> {
   log('warn', 'worker_cancel_requested', { ...fields, event: 'worker_cancel_requested', reason });
-  if (child.exitCode !== null || child.signalCode !== null) return;
+  if (child.exitCode !== null || child.signalCode !== null) {
+    await reapSessionProcesses(typeof fields.session_id === 'string' ? fields.session_id : undefined, fields);
+    return;
+  }
 
   signalProcessGroup(child, 'SIGTERM');
 
@@ -88,6 +109,7 @@ async function killProcess(
       new Promise<void>((resolve) => setTimeout(resolve, 2_000)),
     ]);
   }
+  await reapSessionProcesses(typeof fields.session_id === 'string' ? fields.session_id : undefined, fields);
 }
 
 export function runAgent(options: AgentRunOptions): AgentRunResult {
@@ -98,7 +120,8 @@ export function runAgent(options: AgentRunOptions): AgentRunResult {
     shell: true,
     stdio: ['ignore', 'pipe', 'pipe'],
     detached: true,
-    env: { ...process.env, SYMPHONY_DEPENDENCY_HELPER: dependencyHelperPath(), SYMPHONY_NODE_EXECUTABLE: process.execPath, ...options.env },
+    // SESSION_ENV tags every process the agent starts so strays can be found and stopped later.
+    env: { ...process.env, SYMPHONY_DEPENDENCY_HELPER: dependencyHelperPath(), SYMPHONY_NODE_EXECUTABLE: process.execPath, ...options.env, [SESSION_ENV]: sessionId },
   });
 
   const fields = { ...options.logFields, session_id: sessionId };
@@ -107,7 +130,10 @@ export function runAgent(options: AgentRunOptions): AgentRunResult {
 
   const exit = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve, reject) => {
     child.on('error', (err) => reject(err));
-    child.on('exit', (code, signal) => resolve({ code, signal: signal as NodeJS.Signals | null }));
+    child.on('exit', (code, signal) => {
+      // The agent is done, but it may have left an emulator, a dev server or a backgrounded build running.
+      void reapSessionProcesses(sessionId, fields).finally(() => resolve({ code, signal: signal as NodeJS.Signals | null }));
+    });
   });
 
   const timeout = setTimeout(() => {

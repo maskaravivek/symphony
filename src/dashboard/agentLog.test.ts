@@ -205,3 +205,29 @@ test('parseAgentLogChunk handles unknown and non-JSON lines in jsonl formats', (
   ]);
   assert.equal(usage, null);
 });
+
+test('claude stream-json log: progress heartbeats and task bookkeeping stay out of the list; rate limits surface', () => {
+  const lines = [
+    { type: 'system', subtype: 'init', session_id: 'sess-2', model: 'claude-opus-5-5' },
+    { type: 'system', subtype: 'dev_intent', kind: 'android_app' },
+    { type: 'assistant', message: { content: [{ type: 'tool_use', id: 'toolu_9', name: 'Bash', input: { command: './gradlew test' } }] } },
+    { type: 'system', subtype: 'task_started', task_id: 't1', tool_use_id: 'toolu_9', description: './gradlew test' },
+    { type: 'tool_progress', tool_use_id: 'toolu_9-heartbeat-0', parent_tool_use_id: 'toolu_9', elapsed_time_seconds: 30, heartbeat: true },
+    { type: 'system', subtype: 'thinking_tokens', estimated_tokens: 50 },
+    { type: 'system', subtype: 'background_tasks_changed', tasks: [] },
+    { type: 'system', subtype: 'task_updated', task_id: 't1', patch: { is_backgrounded: true } },
+    { type: 'rate_limit_event', rate_limit_info: { status: 'allowed', rateLimitType: 'five_hour' } },
+    { type: 'rate_limit_event', rate_limit_info: { status: 'rejected', rateLimitType: 'five_hour', resetsAt: 1794359400 } },
+    { type: 'system', subtype: 'task_notification', task_id: 't1', status: 'completed', summary: './gradlew test' },
+    { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'toolu_9', content: 'BUILD SUCCESSFUL' }] } },
+    { type: 'system', subtype: 'something_new' },
+  ];
+  const chunk = parseAgentLogChunk(jsonl(lines), 'claude-jsonl', 0);
+  assert.deepEqual(chunk.items.map((item) => `${item.kind}:${item.title}`), [
+    'thread:Session started (claude-opus-5-5)',
+    'tool:Bash: ./gradlew test',
+    'error:Rate limit rejected (five_hour), resets 2026-11-11T01:10:00.000Z',
+    'raw:system: something_new',
+  ]);
+  assert.equal(chunk.items[1]!.status, 'completed');
+});

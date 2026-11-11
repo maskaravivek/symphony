@@ -1,7 +1,7 @@
 // Events: newest-first episode events across repos, with load-more.
 
 import { h } from '../lib/dom.js';
-import { asyncBody, timeline, selectControl, searchControl, field, errorBlock } from '../lib/components.js';
+import { asyncBody, timeline, selectControl, searchControl, toolbar, errorBlock } from '../lib/components.js';
 import { matchesQuery, humanize } from '../lib/format.js';
 import { isAbort } from '../lib/api.js';
 import { subNav, repoOptions } from './history.js';
@@ -63,13 +63,20 @@ export function createEventsPage(ctx) {
     const level = ctx.query.level ?? '';
     const events = (st.data ?? []).filter((e) => (!level || e.level === level) && matchesQuery([e.event, e.summary, e.repo_id, e.issue_number, e.pr_number, e.episode_id, humanize(e.event)], q));
     ctx.draw(
-      h('header.page-head', h('div.page-head-main', h('h1.page-title', 'History'), subNav('events'))),
       h(
-        'div.filter-bar',
-        { role: 'search', 'aria-label': 'Filter events' },
-        field('Search', searchControl({ id: 'events-search', value: q, placeholder: 'Event, summary, #issue…  ( / )', label: 'Search loaded events', onInput: (v) => ctx.setQuery({ q: v }) }), { className: 'grow' }),
-        field('Repository', selectControl({ id: 'events-repo', value: ctx.query.repo ?? '', label: 'Repository', options: repoOptions(ctx), onChange: (v) => ctx.setQuery({ repo: v }) })),
-        field('Level', selectControl({ id: 'events-level', value: level, label: 'Level', options: [{ value: '', label: 'All levels' }, { value: 'bad', label: 'Needs action' }, { value: 'warn', label: 'Warnings' }, { value: 'ok', label: 'OK' }], onChange: (v) => ctx.setQuery({ level: v }) })),
+        'header.page-head',
+        h(
+          'div.page-top',
+          h('div.page-head-main', h('h1.page-title', 'History'), subNav('events')),
+          toolbar({
+            label: 'Filter events',
+            search: searchControl({ id: 'events-search', value: q, placeholder: 'Search  /', label: 'Search loaded events', onInput: (v) => ctx.setQuery({ q: v }) }),
+            select: [
+              selectControl({ id: 'events-repo', value: ctx.query.repo ?? '', label: 'Repository', options: repoOptions(ctx), onChange: (v) => ctx.setQuery({ repo: v }) }),
+              selectControl({ id: 'events-level', value: level, label: 'Level', options: [{ value: '', label: 'All levels' }, { value: 'bad', label: 'Needs action' }, { value: 'warn', label: 'Warnings' }, { value: 'ok', label: 'OK' }], onChange: (v) => ctx.setQuery({ level: v }) }),
+            ],
+          }),
+        ),
       ),
       h(
         'section.section',

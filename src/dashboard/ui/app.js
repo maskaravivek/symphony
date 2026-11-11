@@ -5,7 +5,7 @@ import { h, render, onRequestRender, startTicker, timeEl } from './lib/dom.js';
 import { parseHash, matchRoute, buildHash, sameRoute } from './lib/router.js';
 import { createScope, getJson, isAbort, isMockMode, errorMessage } from './lib/api.js';
 import { startLive } from './lib/live.js';
-import { levelGlyph } from './lib/components.js';
+import { dot } from './lib/components.js';
 import { absTime, duration } from './lib/format.js';
 import { createOverviewPage } from './pages/overview.js';
 import { createRepoPage } from './pages/repo.js';
@@ -87,17 +87,11 @@ async function refreshGithub() {
 // Header
 // ---------------------------------------------------------------------------
 
-function shortPath(path) {
-  if (!path) return '';
-  const parts = path.split('/').filter(Boolean);
-  return parts.length > 2 ? `…/${parts.slice(-2).join('/')}` : path;
-}
-
-function orchestratorChip() {
+function orchestratorItem() {
   const o = shell.overview?.orchestrator;
   if (!o) {
-    if (shell.overviewError) return h('span.metric.orch', { title: errorMessage(shell.overviewError) }, levelGlyph('unknown'), h('span', 'Status unknown'));
-    return h('span.metric.orch.muted', 'Checking…');
+    if (shell.overviewError) return h('span.status-item', { title: errorMessage(shell.overviewError) }, dot('neutral', null), 'Status unknown');
+    return h('span.status-item.muted', dot('neutral', null), 'Checking…');
   }
   const details = [
     o.message,
@@ -106,39 +100,39 @@ function orchestratorChip() {
     o.last_heartbeat_at ? `last heartbeat ${absTime(o.last_heartbeat_at)}` : null,
     o.polling_interval_ms ? `polls every ${duration(o.polling_interval_ms)}` : null,
   ].filter(Boolean).join('\n');
-  let level;
+  let tone;
   let label;
-  if (o.shutting_down) { level = 'warn'; label = 'Shutting down'; }
-  else if (o.alive) { level = o.level === 'ok' ? 'ok' : o.level; label = 'Alive'; }
-  else { level = 'bad'; label = o.last_heartbeat_at ? 'Down' : 'No heartbeat'; }
+  if (o.shutting_down) { tone = 'warn'; label = 'shutting down'; }
+  else if (o.alive) { tone = o.level === 'ok' ? 'good' : o.level === 'warn' ? 'warn' : 'bad'; label = 'running'; }
+  else { tone = 'bad'; label = o.last_heartbeat_at ? 'down' : 'no heartbeat'; }
   return h(
-    'span.metric.orch',
-    { class: `orch-${level}`, title: details || null },
-    levelGlyph(level, { label: null }),
-    h('span.orch-label', 'Orchestrator ', h('strong', label)),
-    o.last_heartbeat_at ? h('span.muted', ' · ', timeEl(o.last_heartbeat_at)) : null,
+    'span.status-item',
+    { title: details || null },
+    dot(tone, null),
+    h('span', 'Orchestrator ', h('strong', label)),
+    o.last_heartbeat_at && !o.alive ? h('span.muted', ' · ', timeEl(o.last_heartbeat_at)) : null,
   );
 }
 
-function capacityChip() {
+function agentsItem() {
   const ov = shell.overview;
   if (!ov) return null;
   const running = ov.orchestrator.running_agents ?? ov.totals.running;
   const max = ov.orchestrator.max_concurrent_agents ?? ov.repos.reduce((n, r) => n + (r.capacity.max_concurrent_agents ?? 0), 0);
-  return h('span.metric', { title: `${running} agents running of ${max} allowed · ${ov.totals.queued} queued · ${ov.totals.retrying} retrying` }, h('strong', `${running} / ${max}`), ' running');
+  return h('span.status-item', { title: `${running} agents running of ${max} allowed` }, h('span.num', String(running)), ` of ${max} agents`);
 }
 
 const LIVE_META = {
-  connecting: { glyph: '◌', label: 'Connecting', title: 'Connecting to the live stream' },
-  live: { glyph: '●', label: 'Live', title: 'Receiving live updates from /api/stream' },
-  polling: { glyph: '◌', label: 'Polling', title: 'Live stream unavailable; refreshing every 15s' },
-  disconnected: { glyph: '✕', label: 'Disconnected', title: 'Cannot reach the dashboard server; will keep retrying' },
-  mock: { glyph: '◇', label: 'Mock data', title: 'Showing fixtures from /ui/mock (mock=1)' },
+  connecting: { label: 'Connecting', title: 'Connecting to the live stream' },
+  live: { label: 'Live', title: 'Receiving live updates from /api/stream' },
+  polling: { label: 'Polling', title: 'Live stream unavailable; refreshing every 15s' },
+  disconnected: { label: 'Disconnected', title: 'Cannot reach the dashboard server; will keep retrying' },
+  mock: { label: 'Mock data', title: 'Showing fixtures from /ui/mock (mock=1)' },
 };
 
 function liveIndicator() {
   const meta = LIVE_META[shell.liveState] ?? LIVE_META.connecting;
-  return h('span.live', { class: `live-${shell.liveState}`, title: meta.title, role: 'status' }, h('span.live-glyph', { 'aria-hidden': 'true' }, meta.glyph), meta.label);
+  return h('span.live', { class: `live-${shell.liveState}`, title: meta.title, role: 'status' }, h('span.dot', { 'aria-hidden': 'true' }), meta.label);
 }
 
 function navLink(href, label, active) {
@@ -147,13 +141,11 @@ function navLink(href, label, active) {
 
 function renderHeader() {
   const name = current?.route.name;
-  const source = shell.overview?.source;
   render(
     headerEl,
     h(
       'div.header-inner',
       h('a.brand', { href: '#/' }, h('span.brand-mark', { 'aria-hidden': 'true' }, 'S'), h('span.brand-name', 'Symphony')),
-      source ? h('span.source', { title: `${source.kind === 'config' ? 'Config' : 'Workflow'}: ${source.path}` }, shortPath(source.path)) : null,
       h(
         'nav.nav',
         { 'aria-label': 'Primary' },
@@ -162,11 +154,11 @@ function renderHeader() {
       ),
       h(
         'div.header-status',
-        orchestratorChip(),
-        capacityChip(),
+        orchestratorItem(),
+        agentsItem(),
         liveIndicator(),
         h(
-          'button.quiet-button',
+          'button.quiet-button.small',
           {
             type: 'button',
             disabled: shell.githubRefreshing || null,
@@ -190,7 +182,7 @@ function renderFooter() {
       h('span', h('kbd', 'g'), ' ', h('kbd', 'h'), ' history'),
       h('span', h('kbd', 'g'), ' ', h('kbd', 'e'), ' events'),
       h('span', h('kbd', 'Esc'), ' clear'),
-      isMockMode() ? h('span.muted', 'Mock mode: data from /ui/mock') : null,
+      isMockMode() ? h('span', 'Mock mode: data from /ui/mock') : null,
     ),
   );
 }

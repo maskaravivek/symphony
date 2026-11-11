@@ -151,26 +151,79 @@ export function reasonText(value) {
 export const ATTENTION_LABELS = {
   orchestrator_down: 'Orchestrator down',
   needs_info: 'Needs your answer',
-  loop_question: 'Loop has a question',
-  waiting_human: 'Waiting for you',
-  ready_for_review: 'Waiting for review',
+  loop_question: 'Needs your answer',
+  waiting_human: 'Handed to you',
+  ready_for_review: 'Ready for review',
   review_blocked: 'Review blocked',
   review_error: 'Review errored',
   retry_exhausted: 'Retries exhausted',
   failed: 'Failed',
   loop_failed: 'Loop failed',
-  protected_workspace: 'Protected workspace',
+  protected_workspace: 'Workspace kept',
   dispatch_deferred: 'Dispatch deferred',
-  pool_exhausted: 'Pool exhausted',
+  pool_exhausted: 'Pool full',
   merge_blocked: 'Merge blocked',
-  provider_backoff: 'Provider backoff',
-  github_backoff: 'GitHub backoff',
-  storage_blocked: 'Storage blocked',
-  stale_run: 'Stale run',
+  provider_backoff: 'Rate limited',
+  github_backoff: 'GitHub limited',
+  storage_blocked: 'Low disk',
+  stale_run: 'Stalled',
 };
 
 export function attentionLabel(reason) {
   return ATTENTION_LABELS[reason] ?? codeLabel(reason);
+}
+
+/**
+ * Which overview group an attention item belongs to:
+ *  - `you`: a person has to answer, review or merge before the work moves;
+ *  - `stuck`: something failed, stalled or is blocked by the machine;
+ *  - `limits`: temporary capacity or rate limits (quiet, self-resolving).
+ */
+export const ATTENTION_GROUPS = {
+  needs_info: 'you',
+  loop_question: 'you',
+  waiting_human: 'you',
+  ready_for_review: 'you',
+  review_blocked: 'you',
+  merge_blocked: 'you',
+  orchestrator_down: 'stuck',
+  failed: 'stuck',
+  retry_exhausted: 'stuck',
+  loop_failed: 'stuck',
+  stale_run: 'stuck',
+  review_error: 'stuck',
+  protected_workspace: 'stuck',
+  storage_blocked: 'stuck',
+  dispatch_deferred: 'limits',
+  pool_exhausted: 'limits',
+  provider_backoff: 'limits',
+  github_backoff: 'limits',
+};
+
+export function attentionGroup(reason) {
+  return ATTENTION_GROUPS[reason] ?? 'stuck';
+}
+
+// The server appends ": <state>" to task attention titles. The row's pill already
+// says the state, so the suffix is dropped; for stalled runs it is kept as a note.
+const TITLE_SUFFIXES = [
+  'needs info', 'waiting for human', 'ready for review', 'review blocked', 'review infrastructure error',
+  'retries exhausted', 'failed', 'worker process is gone', 'no activity for a while', 'merge blocked',
+];
+
+/** { title, note } for an attention item; `note` is the stripped suffix when it carries information. */
+export function attentionTitle(item) {
+  const raw = String(item.title ?? '').trim();
+  const idx = raw.lastIndexOf(': ');
+  if (idx > 0) {
+    const suffix = raw.slice(idx + 2).trim().toLowerCase();
+    if (TITLE_SUFFIXES.includes(suffix)) {
+      const title = raw.slice(0, idx).trim();
+      const note = item.reason === 'stale_run' ? suffix.charAt(0).toUpperCase() + suffix.slice(1) : null;
+      return { title: title || attentionLabel(item.reason), note };
+    }
+  }
+  return { title: raw || attentionLabel(item.reason), note: null };
 }
 
 export const FLAG_LABELS = {
@@ -195,15 +248,15 @@ const LIFECYCLE_META = {
   queued: { glyph: '○', label: 'Queued', tone: 'neutral' },
   running: { glyph: '▸', label: 'Running', tone: 'accent' },
   retrying: { glyph: '↻', label: 'Retrying', tone: 'warn' },
-  'needs-info': { glyph: '?', label: 'Needs info', tone: 'warn' },
+  'needs-info': { glyph: '?', label: 'Needs your answer', tone: 'warn' },
   blocked: { glyph: '⊘', label: 'Blocked', tone: 'bad' },
   'review-blocked': { glyph: '⊘', label: 'Review blocked', tone: 'review' },
   'review-error': { glyph: '!', label: 'Review error', tone: 'bad' },
   'ready-for-review': { glyph: '◇', label: 'Ready for review', tone: 'review' },
-  'waiting-human': { glyph: '◷', label: 'Waiting for human', tone: 'good' },
+  'waiting-human': { glyph: '◷', label: 'Handed to you', tone: 'good' },
   failed: { glyph: '✕', label: 'Failed', tone: 'bad' },
   cancelled: { glyph: '–', label: 'Cancelled', tone: 'neutral' },
-  closed: { glyph: '✓', label: 'Closed', tone: 'neutral' },
+  closed: { glyph: '✓', label: 'Done', tone: 'good' },
 };
 
 export const LIFECYCLES = Object.keys(LIFECYCLE_META);

@@ -1,10 +1,10 @@
-// Task detail: header, commands, timeline, sessions and the artifact viewer.
+// Task detail: status, timeline, attempts and the artifact viewer (last
+// message, agent log, prompt, stderr, verification, grooming).
 
 import { h, timeEl, disclosure, ui, requestRender } from '../lib/dom.js';
 import {
-  section, asyncBody, dataTable, repoChip, taskLink, lifecycleTag, runStatusTag, loopStatusTag, reasonView, extLink, chip, tag,
-  emptyBlock, timeline, copyButton, markdownView, longPre, tabList, tabPanel, errorBlock, loadingBlock,
-  levelTag,
+  section, asyncBody, repoChip, taskLink, lifecycleTag, runStatusTag, loopStatusTag, reasonView, extLink, chip, tag,
+  emptyBlock, timeline, markdownView, longPre, tabList, tabPanel, errorBlock, loadingBlock, levelTag, limited,
 } from '../lib/components.js';
 import {
   agentLabel, codeLabel, duration, tokenSummary, tokenTitle, taskRef, prettyJson, parseTime,
@@ -16,6 +16,7 @@ import { epicChildren } from './repo.js';
 const CHUNK_LIMIT = 256 * 1024;
 const TAIL_BYTES = 64 * 1024;
 const FOLLOW_MS = 3000;
+const TIMELINE_LIMIT = 12;
 
 export function formatBytes(n) {
   if (n == null) return '—';
@@ -26,8 +27,8 @@ export function formatBytes(n) {
 
 const TABS = [
   { id: 'message', label: 'Last message', path: 'last_message' },
-  { id: 'prompt', label: 'Prompt', path: 'prompt' },
   { id: 'log', label: 'Agent log', path: 'agent_log' },
+  { id: 'prompt', label: 'Prompt', path: 'prompt' },
   { id: 'stderr', label: 'Stderr', path: 'agent_stderr' },
   { id: 'verification', label: 'Verification', path: 'verification' },
   { id: 'grooming', label: 'Grooming', path: null },
@@ -91,7 +92,7 @@ export function createTaskPage(ctx) {
     return TABS.filter((t) => t.id !== 'grooming' || d?.grooming).map((t) => {
       const path = t.path ? paths?.[t.path] ?? null : null;
       const has = t.id === 'grooming' ? Boolean(d?.grooming) : t.id === 'verification' ? Boolean(path || d?.verification) : Boolean(path);
-      return { ...t, disabled: !has, title: has ? path ?? undefined : 'Not recorded for this session' };
+      return { ...t, disabled: !has, title: has ? undefined : 'Not recorded for this attempt' };
     });
   }
 
@@ -208,15 +209,21 @@ export function createTaskPage(ctx) {
     const d = st.data;
     ctx.draw(
       header(d),
-      d ? factsRow(d) : null,
       h(
         'div.task-grid',
-        section({ key: 'timeline', title: 'Timeline', className: 'area-timeline', count: d ? d.timeline.length : null, actions: d && d.timeline.length > 1 ? orderToggle() : null }, asyncBody(st, (x) => timeline(orderedTimeline(x.timeline), { key: `task-tl-${taskKey}` }), { lines: 6, onRetry: () => refresh(null) })),
-        section({ key: 'sessions', title: 'Sessions', className: 'area-sessions', count: d ? d.sessions.length : null }, asyncBody(st, (x) => sessionsTable(x.sessions), { lines: 2 })),
-        section({ key: 'artifacts', title: 'Artifacts', className: 'area-artifacts', description: d ? artifactsCaption() : null }, asyncBody(st, () => artifactViewer(), { lines: 5 })),
+        h(
+          'div.stack',
+          section(
+            { key: 'timeline', title: 'Timeline', count: d ? d.timeline.length : null, actions: d && d.timeline.length > 1 ? orderToggle() : null },
+            asyncBody(st, (x) => limited(`tl-${taskKey}`, orderedTimeline(x.timeline), TIMELINE_LIMIT, (rows) => timeline(rows, { key: `task-tl-${taskKey}` }), { noun: 'event' }), { lines: 6, onRetry: () => refresh(null) }),
+          ),
+          d && isEpic(d) ? section({ key: 'epic-children', title: 'Epic children', count: d.epic.children.length }, epicChildren(d.epic)) : null,
+        ),
+        section(
+          { key: 'artifacts', title: 'Agent output', description: d ? attemptsCaption() : null },
+          asyncBody(st, () => [attemptPicker(), artifactViewer()], { lines: 5 }),
+        ),
       ),
-      d && isEpic(d) ? section({ key: 'epic-children', title: 'Epic children', count: d.epic.children.length }, epicChildren(d.epic)) : null,
-      d?.run_state ? section({ key: 'run-state', title: 'Run state', className: 'section-quiet' }, disclosure(`runstate:${taskKey}`, { summary: 'run.json' }, () => h('pre.code', prettyJson(d.run_state)))) : null,
     );
     ensureArtifact();
     updateFollow();
@@ -229,7 +236,7 @@ export function createTaskPage(ctx) {
 
   function orderToggle() {
     const newest = ui.get(`tl-newest:${taskKey}`, true);
-    return h('button.quiet-button.small', { type: 'button', 'aria-pressed': newest ? 'true' : 'false', on: { click: () => { ui.set(`tl-newest:${taskKey}`, !newest); requestRender(); } } }, newest ? 'Newest first' : 'Oldest first');
+    return h('button.link-button', { type: 'button', 'aria-pressed': newest ? 'true' : 'false', on: { click: () => { ui.set(`tl-newest:${taskKey}`, !newest); requestRender(); } } }, newest ? 'Newest first' : 'Oldest first');
   }
 
   function orderedTimeline(entries) {
@@ -251,10 +258,10 @@ export function createTaskPage(ctx) {
         h('p.crumbs', h('a', { href: '#/' }, 'Overview'), ' / ', h('a', { href: repoHref(params.repoId) }, params.repoId), ' / ', label),
         h(
           'h1.page-title',
-          t ? lifecycleTag(t.lifecycle, { className: 'title-tag' }) : null,
-          d?.loop && !d.loop.enabled ? tag('⊘', 'Disabled', 'neutral', { className: 'title-tag', title: 'Loop is disabled in the workflow' }) : null,
+          t ? lifecycleTag(t.lifecycle) : null,
+          t?.stale ? tag('▲', 'Stalled', 'warn', { title: 'No agent activity for longer than the stale threshold' }) : null,
+          d?.loop && !d.loop.enabled ? tag('⊘', 'Disabled', 'neutral', { title: 'Loop is disabled in the workflow' }) : null,
           h('span.ref', t ? taskRef(t) : label),
-          ' ',
           h('span', t?.title ?? (st.error ? 'Task unavailable' : 'Loading…')),
         ),
         t
@@ -267,80 +274,65 @@ export function createTaskPage(ctx) {
               t.agent_provider || t.agent_mode ? h('span', agentLabel(t.agent_provider, t.agent_mode)) : null,
               t.attempt != null ? h('span', `attempt ${t.attempt}`) : null,
               parseTime(t.updated_at) != null ? h('span', 'updated ', timeEl(t.updated_at)) : null,
-              t.stale ? tag('▲', 'Stale', 'warn', { title: 'No state change for longer than the stale threshold' }) : null,
-              t.epic_progress ? chip(`epic ${t.epic_progress}`) : null,
+              t.epic_progress ? h('span', `epic ${t.epic_progress}`) : null,
             )
           : st.error ? errorBlock(st.error, () => refresh(null)) : null,
         t && t.labels.length ? h('div.label-row', t.labels.map((l) => chip(l, { className: 'label' }))) : null,
       ),
-      t && (t.retry_reason || t.pause_reason) ? h('p.task-note', t.retry_reason ? [tag('↻', 'Retry', 'warn'), ' ', reasonView(t.retry_reason), t.retry_not_before ? [' · next ', timeEl(t.retry_not_before)] : null] : null, t.pause_reason ? [tag('‖', 'Paused', 'warn'), ' ', reasonView(t.pause_reason)] : null) : null,
-      t?.last_error ? h('div.last-error', h('h2.mini-title', levelTag('bad', 'Last error')), longPre(`lasterr:${taskKey}`, t.last_error, { className: 'code error-text' })) : null,
-      d ? commandsRow(d.commands, t) : null,
+      d ? statusBlock(d, t) : null,
     );
   }
 
-  function commandsRow(commands, t) {
-    const rows = [
-      ['cd', commands.cd],
-      ['resume', commands.resume],
-      ['exec', commands.exec],
-    ].filter(([, v]) => v);
-    if (!rows.length && !commands.editor_url && !t?.workspace_path) return null;
-    return h(
-      'div.commands',
-      { role: 'group', 'aria-label': 'Commands' },
-      rows.map(([name, value]) => h('div.cmd', { key: name }, h('span.cmd-label', name), h('code.cmd-text', { title: value }, value), copyButton(value, { what: `${name} command` }))),
-      commands.editor_url ? h('a.quiet-button.small.editor-link', { href: commands.editor_url, title: commands.editor_url }, 'Open in editor') : null,
-    );
+  function statusBlock(d, t) {
+    const parts = [];
+    if (t.retry_reason || t.pause_reason) {
+      parts.push(h('p.page-note', { key: 'note' }, t.retry_reason ? [tag('↻', 'Retry', 'warn'), reasonView(t.retry_reason), t.retry_not_before ? h('span.muted', 'next ', timeEl(t.retry_not_before)) : null] : null, t.pause_reason ? [tag('‖', 'Paused', 'warn'), reasonView(t.pause_reason)] : null));
+    }
+    if (t.last_error) parts.push(h('div.last-error', { key: 'err' }, h('h2.mini-title', 'Last error'), longPre(`lasterr:${taskKey}`, t.last_error, { className: 'code error-text' })));
+    const facts = [];
+    if (d.loop) facts.push(h('div', { key: 'loop' }, h('h2.mini-title', 'Loop'), loopFacts(d.loop, d.timeline.length > 0)));
+    if (d.pull_request) facts.push(h('div', { key: 'pr' }, h('h2.mini-title', 'Pull request'), prFacts(d.pull_request)));
+    if (facts.length) parts.push(h('div.cols-2', { key: 'facts' }, facts));
+    return parts.length ? h('div.task-status', parts) : null;
   }
 
-  function factsRow(d) {
-    const blocks = [];
-    if (d.loop) blocks.push(section({ key: 'loop', title: 'Loop', level: 2 }, loopFacts(d.loop, d.timeline.length > 0)));
-    if (d.pull_request) blocks.push(section({ key: 'pr', title: 'Pull request', level: 2 }, prFacts(d.pull_request)));
-    if (!blocks.length) return null;
-    return h('div.cols-2', { key: 'facts' }, blocks);
+  function attemptsCaption() {
+    const n = sessions().length;
+    return n > 1 ? `${n} attempts` : null;
   }
 
-  function sessionsTable(rows) {
+  function attemptPicker() {
+    const rows = sessions();
+    if (rows.length < 2) return null;
     const selected = selectedSession()?.session_id;
     const select = (id) => ctx.setQuery({ session: id === latestSession()?.session_id ? null : id });
-    return dataTable({
-      key: `sessions-${taskKey}`,
-      label: 'Agent sessions',
-      rows,
-      rowKey: (s) => s.session_id,
-      rowHref: (s) => s.session_id,
-      navigate: select,
-      rowClass: (s) => (s.session_id === selected ? 'selected' : null),
-      empty: 'No sessions recorded',
-      columns: [
-        { id: 'attempt', label: 'Att', title: 'Attempt', className: 'r', sort: (s) => s.attempt ?? -1, cell: (s) => h('span.num', s.attempt ?? '—') },
-        { id: 'mode', label: 'Mode', cell: (s) => h('span', s.mode ? codeLabel(s.mode) : '—') },
-        { id: 'provider', label: 'Provider', optional: true, cell: (s) => s.provider ?? '—' },
-        { id: 'created', label: 'Started', sort: (s) => parseTime(s.created_at), cell: (s) => timeEl(s.created_at) },
-        { id: 'finished', label: 'Finished', optional: true, cell: (s) => (s.finished_at ? timeEl(s.finished_at) : h('span.muted', s.phase ? codeLabel(s.phase) : '—')) },
-        { id: 'outcome', label: 'Outcome', cell: (s) => outcomeCell(s) },
-        { id: 'usage', label: 'Tokens', optional: true, cell: (s) => h('span.num.small', { title: tokenTitle(s.usage) }, tokenSummary(s.usage)) },
-        {
-          id: 'view', label: h('span.sr-only', 'View'),
-          cell: (s) => h('button.quiet-button.small', { type: 'button', 'aria-pressed': s.session_id === selected ? 'true' : 'false', 'aria-label': `View artifacts for attempt ${s.attempt ?? ''} session ${s.session_id}`, on: { click: () => select(s.session_id) } }, s.session_id === selected ? 'Viewing' : 'View'),
-        },
-      ],
-    });
+    const ordered = [...rows].sort((a, b) => (parseTime(b.created_at) ?? 0) - (parseTime(a.created_at) ?? 0));
+    return h(
+      'ul.attempts',
+      { 'aria-label': 'Attempts' },
+      ordered.map((s) =>
+        h(
+          'li',
+          { key: s.session_id },
+          h(
+            'button.attempt',
+            { type: 'button', 'aria-pressed': s.session_id === selected ? 'true' : 'false', title: `${s.session_id}${s.usage ? `\n${tokenTitle(s.usage)}` : ''}`, on: { click: () => select(s.session_id) } },
+            h('span', s.attempt != null ? `Attempt ${s.attempt}` : 'Attempt'),
+            h('span.muted', agentLabel(s.provider, s.mode)),
+            outcomeTag(s),
+            h('span.muted', timeEl(s.created_at)),
+          ),
+        ),
+      ),
+    );
   }
 
-  function outcomeCell(s) {
-    const outcome = s.workflow_outcome ?? s.agent_outcome;
-    if (!outcome) return s.finished_at ? h('span.muted', '—') : runStatusTag('agent-running');
+  function outcomeTag(s) {
+    // An attempt whose agent failed and was rescheduled is a failed attempt; "retry wait" describes the task, not this attempt.
+    const outcome = s.agent_outcome === 'failed' ? 'failed' : s.workflow_outcome ?? s.agent_outcome;
+    if (!outcome) return s.finished_at ? null : runStatusTag('agent-running');
     const map = { completed: 'completed', failed: 'failed', cancelled: 'cancelled', paused: 'paused', 'retry-scheduled': 'retry-wait' };
-    return h('span', { title: `agent: ${s.agent_outcome ?? '—'} · workflow: ${s.workflow_outcome ?? '—'}` }, runStatusTag(map[outcome] ?? outcome));
-  }
-
-  function artifactsCaption() {
-    const s = selectedSession();
-    if (!s) return 'Task artifacts';
-    return `Attempt ${s.attempt ?? '?'} · ${s.session_id}`;
+    return runStatusTag(map[outcome] ?? outcome, { title: `agent: ${s.agent_outcome ?? '—'} · workflow: ${s.workflow_outcome ?? '—'}` });
   }
 
   function artifactViewer() {
@@ -348,7 +340,7 @@ export function createTaskPage(ctx) {
     const t = currentTab();
     const key = `art-${taskKey}`;
     return [
-      tabList({ key, label: 'Artifacts', tabs, selected: t?.id, onSelect: (id) => ctx.setQuery({ tab: id }) }),
+      tabList({ key, label: 'Agent output', tabs, selected: t?.id, onSelect: (id) => ctx.setQuery({ tab: id }) }),
       tabPanel(key, t?.id, t ? artifactPanel(t) : emptyBlock('No artifacts')),
     ];
   }
@@ -359,22 +351,18 @@ export function createTaskPage(ctx) {
     if (t.id === 'grooming') return groomingPanel(d.grooming);
     const path = t.path ? paths?.[t.path] : null;
     if (t.id === 'verification' && !path && d.verification) return h('pre.code', prettyJson(d.verification));
-    if (!path) return emptyBlock('Not recorded for this session');
-    const pathLine = h('p.path-line', h('code', { title: path }, path), copyButton(path, { what: 'path' }));
-    if (t.id === 'log') return [pathLine, agentLogPanel(path)];
+    if (!path) return emptyBlock('Not recorded for this attempt');
+    if (t.id === 'log') return agentLogPanel(path);
     const mode = t.id === 'stderr' || t.id === 'verification' ? 'tail' : 'chunk';
     const entry = chunks.get(`${mode}:${path}`) ?? { data: null, error: null };
-    if (entry.error?.status === 404 && !entry.data) return [pathLine, notWritten(() => { chunks.delete(`${mode}:${path}`); loadChunk(mode, path); })];
-    return [
-      pathLine,
-      asyncBody(entry, (chunk) => chunkView(t, mode, path, chunk, entry), { lines: 4, onRetry: () => { chunks.delete(`${mode}:${path}`); loadChunk(mode, path); } }),
-    ];
+    if (entry.error?.status === 404 && !entry.data) return notWritten(() => { chunks.delete(`${mode}:${path}`); loadChunk(mode, path); });
+    return asyncBody(entry, (chunk) => chunkView(t, mode, path, chunk, entry), { lines: 4, onRetry: () => { chunks.delete(`${mode}:${path}`); loadChunk(mode, path); } });
   }
 
   function chunkView(t, mode, path, chunk, entry) {
     const content = chunk.content ?? '';
-    const reload = h('button.quiet-button.small', { type: 'button', disabled: entry.loading || null, on: { click: () => loadChunk(mode, path) } }, entry.loading ? 'Loading…' : 'Reload');
-    const meta = h('p.chunk-meta', `${formatBytes(chunk.size)}`, chunk.mtime ? [' · modified ', timeEl(chunk.mtime)] : null, ' ', reload);
+    const reload = h('button.link-button', { type: 'button', disabled: entry.loading || null, on: { click: () => loadChunk(mode, path) } }, entry.loading ? 'Loading…' : 'Reload');
+    const meta = h('p.chunk-meta', { title: path }, `${formatBytes(chunk.size)}`, chunk.mtime ? [' · written ', timeEl(chunk.mtime)] : null, reload);
     let body;
     if (!content.trim()) body = emptyBlock('Empty file');
     else if (t.id === 'message' || t.id === 'prompt') body = markdownView(content, { className: 'artifact-md' });
@@ -400,11 +388,12 @@ export function createTaskPage(ctx) {
     return [
       h(
         'div.log-toolbar',
-        h('span.small.muted', `${entry.items.length} items · ${formatBytes(entry.next_offset)} of ${formatBytes(entry.size)}`, entry.format ? ` · ${entry.format}` : ''),
-        entry.usage ? h('span.small.num', { title: tokenTitle(entry.usage) }, tokenSummary(entry.usage)) : null,
+        { title: path },
+        h('span', `${entry.items.length} items · ${formatBytes(entry.next_offset)} of ${formatBytes(entry.size)}`),
+        entry.usage ? h('span.num', { title: tokenTitle(entry.usage) }, tokenSummary(entry.usage)) : null,
         running
-          ? h('label.check', h('input', { type: 'checkbox', checked: following, on: { change: (e) => { ui.set(followKey(), e.currentTarget.checked); requestRender(); } } }), ' Follow', following ? h('span.small.muted', ' (every 3s)') : null)
-          : h('span.small.muted', 'Task not running; follow off'),
+          ? h('label.check', h('input', { type: 'checkbox', checked: following, on: { change: (e) => { ui.set(followKey(), e.currentTarget.checked); requestRender(); } } }), ' Follow')
+          : null,
       ),
       entry.items.length
         ? h('div.agent-log', { id: 'agent-log-scroll', tabindex: '0', 'aria-label': 'Agent log' }, entry.items.map((item) => logItem(item)))
@@ -476,11 +465,9 @@ function loopFacts(l, hasHistory) {
   return facts([
     ['Status', [loopStatusTag(l, { hasHistory }), l.enabled ? null : [' ', tag('⊘', 'Disabled', 'neutral')]]],
     ['Every', l.interval_ms != null ? duration(l.interval_ms) : null],
-    ['Last started', l.last_started_at ? timeEl(l.last_started_at) : null],
-    ['Last finished', l.last_finished_at ? timeEl(l.last_finished_at) : null],
-    ['Next due', l.next_due_at ? timeEl(l.next_due_at) : null],
+    ['Last run', l.last_finished_at ? timeEl(l.last_finished_at) : l.last_started_at ? timeEl(l.last_started_at) : null],
+    ['Next due', l.enabled && l.next_due_at ? timeEl(l.next_due_at) : null],
     ['Last outcome', l.last_outcome ? codeLabel(l.last_outcome) : null],
-    ['Attempt', l.attempt],
     ['Paused', l.pause_reason ? reasonView(l.pause_reason) : null],
     ['Last error', l.last_error ? h('span.error-text', l.last_error) : null],
   ]);
@@ -489,9 +476,7 @@ function loopFacts(l, hasHistory) {
 function prFacts(pr) {
   return facts([
     ['PR', extLink(pr.url, `#${pr.number}${pr.title ? ` ${pr.title}` : ''}`) ?? `#${pr.number}`],
-    ['Branch', pr.head_ref ? h('code', pr.head_ref) : null],
-    ['Review', pr.review_labels.length ? h('span.flag-list', pr.review_labels.map((l) => chip(l.replace(/^symphony-review:/, ''), { title: l }))) : null],
-    ['Claim', pr.review_claim_status ? codeLabel(pr.review_claim_status) : null],
+    ['Review', pr.review_labels.length ? h('span', pr.review_labels.map((l) => chip(l.replace(/^symphony-review:/, ''), { title: l }))) : pr.review_claim_status ? codeLabel(pr.review_claim_status) : null],
     ['Feedback', pr.feedback_round != null ? `round ${pr.feedback_round} of ${pr.max_feedback_rounds ?? '?'}` : null],
     ['Merge', pr.merge_blocked_reasons.length ? h('ul.reason-list', pr.merge_blocked_reasons.map((r) => h('li', h('span.glyph.tone-warn', { 'aria-hidden': 'true' }, '▲'), ' ', reasonView(r)))) : null],
     ['Assessed', pr.last_merge_assessment_at ? timeEl(pr.last_merge_assessment_at) : null],

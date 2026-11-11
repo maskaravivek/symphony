@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   duration, relTime, compactNumber, tokenSummary, tokenTitle, humanize, attentionLabel, matchesQuery,
-  sortRows, lifecycleMeta, levelMeta, isPollStale, taskRef, truncate, flagLabel,
+  sortRows, lifecycleMeta, levelMeta, isPollStale, taskRef, truncate, flagLabel, attentionGroup, attentionTitle,
 } from './format.js';
 
 test('duration humanizes milliseconds', () => {
@@ -117,4 +117,17 @@ test('dates before 2000 or invalid render as unknown', () => {
   assert.equal(absTime('1970-01-01T00:00:00.000Z'), '');
   assert.equal(relTime('not-a-date', now), '—');
   assert.ok(parseTime('2026-11-10T15:00:00Z') > 0);
+});
+
+test('attention items are grouped and their titles lose the redundant state suffix', () => {
+  assert.equal(attentionGroup('needs_info'), 'you');
+  assert.equal(attentionGroup('merge_blocked'), 'you');
+  assert.equal(attentionGroup('retry_exhausted'), 'stuck');
+  assert.equal(attentionGroup('provider_backoff'), 'limits');
+  assert.equal(attentionGroup('never_seen'), 'stuck');
+  assert.deepEqual(attentionTitle({ reason: 'failed', title: '#12 Fix login: failed' }), { title: '#12 Fix login', note: null });
+  assert.deepEqual(attentionTitle({ reason: 'stale_run', title: '#12 Fix login: worker process is gone' }), { title: '#12 Fix login', note: 'Worker process is gone' });
+  assert.deepEqual(attentionTitle({ reason: 'merge_blocked', title: 'PR #5 Fix: login: merge blocked' }), { title: 'PR #5 Fix: login', note: null });
+  assert.deepEqual(attentionTitle({ reason: 'loop_failed', title: 'Loop daily failed' }), { title: 'Loop daily failed', note: null });
+  assert.deepEqual(attentionTitle({ reason: 'failed', title: '' }), { title: 'Failed', note: null });
 });

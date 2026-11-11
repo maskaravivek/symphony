@@ -17,6 +17,9 @@ import { artifactPathsFor, isRetryExhausted, isRunningStatus, levelRank, type Re
 import type { DashboardSources } from './sources.js';
 
 export const MAX_ENRICHED_RUNNING_TASKS = 10;
+export const UPCOMING_LIMIT = 60;
+export const RECENT_DONE_LIMIT = 40;
+export const RECENT_DONE_WINDOW_MS = 7 * 24 * 60 * 60_000;
 const ORCHESTRATOR_FALLBACK_ALIVE_MS = 10 * 60_000;
 /** Without GitHub's open-PR list, a merge block older than this is assumed resolved. */
 const MERGE_BLOCK_LOCAL_WINDOW_MS = 24 * 60 * 60_000;
@@ -440,6 +443,24 @@ async function runningTasks(locals: RepoLocalState[], access: ArtifactAccess, no
   return running;
 }
 
+/** Queued and retrying issue tasks: retrying by next run, then queued oldest-updated first (closest to dispatch order). */
+export function upcomingTasks(tasks: TaskSummary[]): TaskSummary[] {
+  const retrying = tasks.filter((task) => task.kind !== 'epic' && task.kind !== 'loop' && task.lifecycle === 'retrying');
+  const queued = tasks.filter((task) => task.kind !== 'epic' && task.kind !== 'loop' && task.lifecycle === 'queued');
+  retrying.sort((a, b) => (a.retry_not_before ?? '').localeCompare(b.retry_not_before ?? '') || a.updated_at.localeCompare(b.updated_at));
+  queued.sort((a, b) => a.updated_at.localeCompare(b.updated_at));
+  return [...retrying, ...queued].slice(0, UPCOMING_LIMIT);
+}
+
+/** Issue and epic tasks closed within the recent window, newest first. Disabled loops read as closed but are not finished work. */
+export function recentDoneTasks(tasks: TaskSummary[], now: Date): TaskSummary[] {
+  const cutoff = now.getTime() - RECENT_DONE_WINDOW_MS;
+  return tasks
+    .filter((task) => task.kind !== 'loop' && task.lifecycle === 'closed' && Date.parse(task.updated_at) >= cutoff)
+    .sort((a, b) => b.updated_at.localeCompare(a.updated_at))
+    .slice(0, RECENT_DONE_LIMIT);
+}
+
 export async function loadOverviewState(sources: DashboardSources, options: ReadModelOptions = {}): Promise<OverviewState> {
   const now = options.now ?? new Date();
   const [locals, heartbeat] = await Promise.all([
@@ -468,6 +489,7 @@ export async function loadOverviewState(sources: DashboardSources, options: Read
   const repos = locals
     .map((local) => local.summary)
     .sort((a, b) => levelRank(b.level) - levelRank(a.level) || a.repo_id.localeCompare(b.repo_id));
+  const allTasks = locals.flatMap((local) => local.tasks);
   const epics = locals
     .flatMap((local) => local.epics)
     .filter((epic) => epic.status === 'coordinating')
@@ -489,5 +511,7 @@ export async function loadOverviewState(sources: DashboardSources, options: Read
     running,
     repos,
     epics,
+    upcoming: upcomingTasks(allTasks),
+    recent_done: recentDoneTasks(allTasks, now),
   };
 }

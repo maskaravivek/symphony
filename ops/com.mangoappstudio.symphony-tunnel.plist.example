@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!--
+    Publishes the local dashboard through a Cloudflare quick tunnel (try.cloudflare.com).
+    The URL is random, changes on every restart, and has NO authentication: anyone who has it can
+    read agent prompts and logs. Use ops/symphony-tunnel-url.sh to print the current URL.
+    The host header is rewritten to "localhost" because the dashboard only answers for its bind host.
+  -->
+  <key>Label</key>
+  <string>com.mangoappstudio.symphony-tunnel</string>
+
+  <key>ProgramArguments</key>
+  <array>
+    <string>__CLOUDFLARED_BINARY__</string>
+    <string>tunnel</string>
+    <string>--url</string>
+    <string>http://127.0.0.1:3766</string>
+    <string>--http-host-header</string>
+    <string>localhost</string>
+    <string>--no-autoupdate</string>
+  </array>
+
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>ThrottleInterval</key>
+  <integer>30</integer>
+  <key>ProcessType</key>
+  <string>Background</string>
+
+  <key>StandardOutPath</key>
+  <string>__HOME__/Library/Logs/Symphony/tunnel.out.log</string>
+  <key>StandardErrorPath</key>
+  <string>__HOME__/Library/Logs/Symphony/tunnel.err.log</string>
+</dict>
+</plist>

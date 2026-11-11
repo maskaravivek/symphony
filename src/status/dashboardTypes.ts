@@ -310,6 +310,10 @@ export interface OverviewState {
   repos: RepoSummary[];
   /** Coordinating epics only; completed epics are available through the task API. */
   epics: EpicSummary[];
+  /** Queued and retrying issue tasks across repos: retrying first (soonest next run), then queued oldest first. */
+  upcoming: TaskSummary[];
+  /** Tasks closed within the recent window, newest first. */
+  recent_done: TaskSummary[];
 }
 
 // ---------------------------------------------------------------------------

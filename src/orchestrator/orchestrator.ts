@@ -17,7 +17,7 @@ import {
 import { EpisodeStore } from '../episodes/episodeStore.js';
 import { assessAndMaybeMerge, type AutonomousMergeResult } from '../merge/autonomousMerge.js';
 import { requiredPassingReviews, type VerificationReceipt } from '../merge/mergePolicy.js';
-import { validateLocalPullRequest } from '../merge/localValidation.js';
+import { PullRequestConflictError, syncPullRequestWithBase, validateLocalPullRequest } from '../merge/localValidation.js';
 import { resolvePromotedBase } from '../merge/stackPromotion.js';
 import { dueScheduledLoops } from '../loops/scheduledLoops.js';
 import { parseStructuredReviewResult, reviewNeedsHuman, type StructuredReviewResult } from '../review/reviewResult.js';
@@ -26,6 +26,7 @@ import { extractCodexThreadId } from '../runner/codexEvents.js';
 import { renderPrompt, renderTemplate } from '../templating/renderPrompt.js';
 import { SymphonyConfigError } from '../utils/errors.js';
 import { log, type LogFields } from '../utils/log.js';
+import { killSessionProcesses } from '../utils/processTree.js';
 import { recoverFreshRunGitState } from '../workspace/gitRecovery.js';
 import { HookScriptError, runHookScript } from '../workspace/hooks.js';
 import { WorkspaceManager, workspacePathForIssue, type WorkspaceInfo } from '../workspace/workspaceManager.js';
@@ -598,13 +599,16 @@ function isProcessAlive(pid: number | null | undefined): boolean {
   }
 }
 
-function terminateOrphanedWorker(pid: number | null | undefined): void {
-  if (!pid || pid <= 0 || pid === process.pid) return;
-  try {
-    process.kill(pid, 'SIGTERM');
-  } catch {
-    // Process may have already exited by the time recovery runs.
+function terminateOrphanedWorker(pid: number | null | undefined, sessionId?: string | null): void {
+  if (pid && pid > 0 && pid !== process.pid) {
+    try {
+      process.kill(pid, 'SIGTERM');
+    } catch {
+      // Process may have already exited by the time recovery runs.
+    }
   }
+  // Anything the orphaned run started (builds, emulators, daemons) carries its session marker.
+  if (sessionId) void killSessionProcesses(sessionId).catch(() => undefined);
 }
 
 function getIssueLogFields(config: WorkflowConfig, issue: Issue, repoId: string | null = null): LogFields {
@@ -1375,8 +1379,8 @@ export class Orchestrator {
       const state = existingState ?? (await readRunState(workspacePath));
       const agentWasRunning = state?.status === 'agent-running';
       const liveOrphan = agentWasRunning && isProcessAlive(state.worker_pid);
-      if (agentWasRunning && isProcessAlive(state.worker_pid)) {
-        terminateOrphanedWorker(state.worker_pid);
+      if (agentWasRunning) {
+        terminateOrphanedWorker(isProcessAlive(state.worker_pid) ? state.worker_pid : null, state.session_id);
       }
 
       const ignored = hasAnyLabel(issue.labels, config.tracker.ignored_labels);
@@ -4284,9 +4288,36 @@ ${JSON.stringify(episodeSummary, null, 2)}
     }
   }
 
-  private async recordLocalValidation(config: WorkflowConfig, issue: Issue, pr: PullRequestRef, workspacePath: string): Promise<void> {
+  /**
+   * A PR branch that is behind its base cannot pass validation (the base must be an ancestor
+   * of the head). Merge the base in and push, then reload the PR so validation binds to the
+   * new head. Returns null when the merge conflicts: the caller skips validation and the
+   * regular dirty-PR path queues conflict resolution.
+   */
+  private async bringPullRequestUpToDate(config: WorkflowConfig, issue: Issue, pr: PullRequestRef, workspacePath: string): Promise<PullRequestRef | null> {
+    const fields = { ...getIssueLogFields(config, issue, this.repoId), pr_number: pr.number };
+    let sync;
+    try {
+      sync = await syncPullRequestWithBase({ workspacePath, pullRequest: pr, signal: this.shutdownController.signal });
+    } catch (error) {
+      if (!(error instanceof PullRequestConflictError)) throw error;
+      log('warn', 'pr_base_merge_conflict', { ...fields, event: 'pr_base_merge_conflict', error: error.message });
+      this.appendEpisodeEvent(config, `pr-${pr.number}`, 'pr.base_merge_conflict', { pr_number: pr.number, issue_number: issue.number, base_ref: pr.base_ref, reason: error.message });
+      return null;
+    }
+    if (!sync.updated) return pr;
+    log('info', 'pr_branch_updated_from_base', { ...fields, event: 'pr_branch_updated_from_base', base_ref: pr.base_ref, head_sha: sync.head_sha, base_sha: sync.base_sha });
+    this.appendEpisodeEvent(config, `pr-${pr.number}`, 'pr.branch_updated', { pr_number: pr.number, issue_number: issue.number, base_ref: pr.base_ref, head_sha: sync.head_sha, base_sha: sync.base_sha });
+    const client = new GithubIssueTrackerClient(config.tracker);
+    const refreshed = await client.fetchPullRequest(pr.number).catch(() => null);
+    return refreshed?.head_sha === sync.head_sha ? refreshed : { ...pr, head_sha: sync.head_sha, base_sha: sync.base_sha };
+  }
+
+  private async recordLocalValidation(config: WorkflowConfig, issue: Issue, stalePr: PullRequestRef, workspacePath: string): Promise<void> {
     const command = config.merge.validation_command;
     if (!command) throw new Error('Review-free automatic merging requires a local validation command');
+    const pr = await this.bringPullRequestUpToDate(config, issue, stalePr, workspacePath);
+    if (!pr) return;
     const previous = await this.readPullRequestReviewState(config, pr.number);
     const state: PullRequestReviewState = {
       version: 1, pr_number: pr.number,

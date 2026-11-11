@@ -26,7 +26,7 @@ export function h(tag, props, ...children) {
   for (const [k, v] of Object.entries(props)) {
     if (v == null || v === false) continue;
     if (k === 'class' || k === 'className') {
-      const list = Array.isArray(v) ? v : [v];
+      const list = (Array.isArray(v) ? v : [v]).flat(Infinity);
       for (const c of list) if (c) classList.push(...String(c).split(/\s+/).filter(Boolean));
     } else if (k === 'key') {
       el.setAttribute('data-key', String(v));

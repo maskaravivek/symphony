@@ -4,8 +4,9 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { DashboardGithubCache } from './githubCache.js';
-import { loadOverviewState, orchestratorHealth, sortAttention } from './overviewState.js';
+import { loadOverviewState, orchestratorHealth, recentDoneTasks, sortAttention, upcomingTasks } from './overviewState.js';
 import { resolveDashboardSources } from './sources.js';
+import type { TaskSummary } from '../dashboardTypes.js';
 import { createDashboardFixture, FIXTURE_NOW } from './testFixtures.js';
 
 test('loadOverviewState builds orchestrator health, attention, running and repo summaries', async () => {
@@ -38,6 +39,32 @@ test('loadOverviewState builds orchestrator health, attention, running and repo 
   assert.equal(overview.repos.length, 1);
   assert.equal(overview.epics.length, 1);
   assert.deepEqual(overview.totals, { repos: 1, running: 1, queued: 0, retrying: 0, attention: 5, attention_bad: 1 });
+  assert.ok(Array.isArray(overview.upcoming));
+  assert.ok(Array.isArray(overview.recent_done));
+  assert.ok(overview.recent_done.every((task) => task.lifecycle === 'closed'));
+});
+
+test('upcoming and recent_done pick the right lifecycles in dispatch and recency order', () => {
+  const task = (overrides: Partial<TaskSummary>): TaskSummary => ({
+    task_key: 'x/1', kind: 'issue', lifecycle: 'queued', repo_id: 'x', issue_number: 1, issue_identifier: 'x#1', issue_url: null, loop_id: null,
+    title: null, status: 'queued', labels: [], feature_labels: [], agent_provider: null, agent_mode: null, attempt: null, pr_number: null, pr_url: null,
+    updated_at: '2026-01-05T00:00:00.000Z', last_error: null, retry_not_before: null, retry_reason: null, pause_reason: null, workspace_path: null,
+    stale: false, epic_progress: null, ...overrides,
+  });
+  const tasks = [
+    task({ task_key: 'x/1', updated_at: '2026-01-05T00:00:00.000Z' }),
+    task({ task_key: 'x/2', updated_at: '2026-01-04T00:00:00.000Z' }),
+    task({ task_key: 'x/3', lifecycle: 'retrying', retry_not_before: '2026-01-06T00:10:00.000Z' }),
+    task({ task_key: 'x/4', lifecycle: 'retrying', retry_not_before: '2026-01-06T00:05:00.000Z' }),
+    task({ task_key: 'x/loop/l', kind: 'loop', lifecycle: 'queued' }),
+    task({ task_key: 'x/5', lifecycle: 'running' }),
+    task({ task_key: 'x/6', lifecycle: 'closed', updated_at: '2026-01-05T12:00:00.000Z' }),
+    task({ task_key: 'x/7', lifecycle: 'closed', updated_at: '2026-01-06T00:00:00.000Z' }),
+    task({ task_key: 'x/8', lifecycle: 'closed', updated_at: '2025-12-01T00:00:00.000Z' }),
+    task({ task_key: 'x/loop/old', kind: 'loop', lifecycle: 'closed', updated_at: '2026-01-06T00:00:00.000Z' }),
+  ];
+  assert.deepEqual(upcomingTasks(tasks).map((entry) => entry.task_key), ['x/4', 'x/3', 'x/2', 'x/1']);
+  assert.deepEqual(recentDoneTasks(tasks, new Date('2026-01-06T12:00:00.000Z')).map((entry) => entry.task_key), ['x/7', 'x/6']);
 });
 
 test('orchestrator missing or old heartbeat is reported as down', async () => {
