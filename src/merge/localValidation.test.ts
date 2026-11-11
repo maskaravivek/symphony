@@ -171,7 +171,7 @@ Prompt.
   };
   const orchestrator = new Orchestrator({ workflowPath, repoId: 'app' });
   const internal = orchestrator as unknown as {
-    recordLocalValidation(config: WorkflowConfig, issue: Issue, pr: PullRequestRef, workspace: string): Promise<void>;
+    recordLocalValidation(config: WorkflowConfig, issue: Issue, pr: PullRequestRef, workspace: string): Promise<boolean>;
     reconcileAutonomousMerges(config: WorkflowConfig, github: GithubIssueTrackerClient): Promise<void>;
     recoverFinalizingRuns(config: WorkflowConfig, github: GithubIssueTrackerClient): Promise<void>;
   };
@@ -190,10 +190,15 @@ Prompt.
     await internal.reconcileAutonomousMerges(config, new GithubIssueTrackerClient(config.tracker));
     assert.equal(mergeCount, 1);
     const failing = { ...config, merge: { ...config.merge, validation_command: 'exit 12' } };
-    await assert.rejects(internal.recordLocalValidation(failing, issue, p, options.workspacePath), /code 12/);
-    assert.match(stateComment, /"verdict": "unavailable"/);
+    assert.equal(await internal.recordLocalValidation(failing, issue, p, options.workspacePath), false);
+    assert.match(stateComment, /"verdict": "error"/);
+    assert.match(stateComment, /code 12/);
     await internal.reconcileAutonomousMerges(config, new GithubIssueTrackerClient(config.tracker));
     assert.equal(mergeCount, 1, 'an old successful receipt must not survive a failed rerun');
+    const marker = path.join(root, 'validation-attempted');
+    const retryable = { ...config, merge: { ...config.merge, validation_command:
+      `if [ ! -f '${marker}' ]; then touch '${marker}'; exit 12; fi` } };
+    assert.equal(await internal.recordLocalValidation(retryable, issue, p, options.workspacePath), true);
     await writeRunState(options.workspacePath, {
       repo_id: 'app', owner: 'example', repo: 'app', issue_id: issue.id, issue_number: 1,
       issue_identifier: issue.identifier, issue_url: issue.url, workspace_path: options.workspacePath,
