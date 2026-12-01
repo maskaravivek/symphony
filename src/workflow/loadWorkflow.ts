@@ -6,6 +6,7 @@ import { parse as parseYaml } from 'yaml';
 import { getGhAuthToken } from '../github/ghAuth.js';
 import { SymphonyConfigError } from '../utils/errors.js';
 import { expandHomeDir } from '../utils/fs.js';
+import { deriveClaudeResumeCommand } from '../runner/claudeEvents.js';
 import { DEFAULT_STORAGE_POLICY } from '../storage/policy.js';
 import type {
   AgentProviderConfig,
@@ -216,7 +217,11 @@ function normalizeProvider(id: string, value: unknown, fallback: Partial<AgentPr
   if (!providerKind) throw new SymphonyConfigError(`agents.providers.${id}.provider_kind must be a non-empty string`);
   const command = asString(value.command, `agents.providers.${id}.command`) ?? fallback.command;
   if (!command) throw new SymphonyConfigError(`agents.providers.${id}.command is required`);
-  const resumeCommand = asString(value.resume_command, `agents.providers.${id}.resume_command`) ?? fallback.resume_command ?? null;
+  // Claude providers resume their previous session by default, like Codex. An explicit resume_command still wins.
+  const resumeCommand =
+    asString(value.resume_command, `agents.providers.${id}.resume_command`) ??
+    fallback.resume_command ??
+    (providerKind === 'claude' ? deriveClaudeResumeCommand(command) : null);
   const handoffCommand = asString(value.handoff_command, `agents.providers.${id}.handoff_command`) ?? fallback.handoff_command ?? null;
   const turnTimeoutMs =
     asNumber(value.turn_timeout_ms, `agents.providers.${id}.turn_timeout_ms`) ?? fallback.turn_timeout_ms ?? 3600000;

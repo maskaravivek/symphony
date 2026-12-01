@@ -223,6 +223,8 @@ agents:
     claude:
       provider_group: claude
       provider_kind: claude
+      # Claude providers resume their previous session by default: without a resume_command, Symphony adds
+      # `--resume <session id>` after `claude -p`. It starts fresh when Claude Code has deleted that session.
       command: bash -lc 'set -o pipefail; claude -p --output-format stream-json --verbose < "{{ symphony.prompt_path }}" | tee .symphony/claude.log; status=$?; jq -r "select(.type==\"result\") | .result // empty" .symphony/claude.log > "$SYMPHONY_LAST_MESSAGE_PATH"; exit $status'
       output_log: .symphony/claude.log
       turn_timeout_ms: 3600000

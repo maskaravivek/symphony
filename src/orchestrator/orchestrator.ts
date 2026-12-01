@@ -24,6 +24,7 @@ import { dueScheduledLoops } from '../loops/scheduledLoops.js';
 import { parseStructuredReviewResult, parseVerificationEvidence, reviewNeedsHuman, type StructuredReviewResult } from '../review/reviewResult.js';
 import { runAgent, assertAgentEligibleCommand } from '../runner/agentRunner.js';
 import { extractCodexThreadId } from '../runner/codexEvents.js';
+import { claudeSessionExists, extractClaudeSessionId } from '../runner/claudeEvents.js';
 import { renderPrompt, renderTemplate } from '../templating/renderPrompt.js';
 import { SymphonyConfigError } from '../utils/errors.js';
 import { log, type LogFields } from '../utils/log.js';
@@ -2802,6 +2803,12 @@ export class Orchestrator {
           : null;
     if (existingState?.agent_mode === 'grooming' && !isGroomingRun) agentThreadId = null;
     if (!agentThreadId && codexCompatible) agentThreadId = stackContext?.reusable_thread_id ?? null;
+    const claudeProvider = provider.provider_kind === 'claude';
+    // Claude Code deletes old transcripts and keys them by working directory; start fresh when the session is gone.
+    if (claudeProvider && agentThreadId && !(await claudeSessionExists(workspacePath, agentThreadId))) {
+      log('info', 'agent_session_not_resumable', { ...workspaceFields, event: 'agent_session_not_resumable', agent_provider: provider.id, agent_thread_id: agentThreadId });
+      agentThreadId = null;
+    }
     let codexThreadId = codexCompatible ? agentThreadId : null;
     const pauseReason: PauseReason = isInteractiveHandoff ? 'interactive' : null;
     const commandTemplate = isInteractiveHandoff || isPlanningRun || isGroomingRun || opts.prReview?.followup_only
@@ -2972,8 +2979,9 @@ export class Orchestrator {
       stderrPath: path.join(sessionArtifactDir, 'agent.stderr.log'),
       logFields: { ...workspaceFields, event: 'worker_started', status: 'agent-running', attempt: opts.attempt, agent_provider: provider.id },
       onStdoutLine: (line) => {
-        if (!provider.extract_codex_thread_id) return;
-        const threadId = extractCodexThreadId(line);
+        const threadId = claudeProvider
+          ? extractClaudeSessionId(line)
+          : provider.extract_codex_thread_id ? extractCodexThreadId(line) : null;
         if (!threadId || threadId === agentThreadId) return;
         agentThreadId = threadId;
         codexThreadId = codexCompatible ? threadId : codexThreadId;

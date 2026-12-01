@@ -633,6 +633,8 @@ agents:
   assert.equal(loaded.config.agents.providers.claude.command, 'claude -p');
   assert.equal(loaded.config.agents.providers.claude.max_concurrent, 1);
   assert.equal(loaded.config.agents.providers.claude.extract_codex_thread_id, false);
+  assert.equal(loaded.config.agents.providers.claude.resume_command, 'claude -p --resume "{{ symphony.agent_thread_id }}"');
+  assert.equal(loaded.config.agents.providers.codex.resume_command, null);
   assert.deepEqual(loaded.config.agents.routes[0], {
     provider: 'claude',
     any_labels: ['ui', 'ux', 'agent:claude'],
@@ -849,4 +851,28 @@ test('workspace generated outputs accept literal relative file and directory pat
     const file = await writeWorkflow(`${base}  generated_outputs: ${JSON.stringify([invalid])}\n`);
     await assert.rejects(loadWorkflowFromFile(file), /workspace.generated_outputs/);
   }
+});
+
+test('keeps an explicit Claude resume_command and skips commands without claude -p', async () => {
+  const workflowPath = await writeWorkflow(`
+tracker:
+  kind: github
+  owner: mangoappstudio
+  repo: mdedit
+  token: token
+agents:
+  default: claude
+  providers:
+    claude:
+      provider_kind: claude
+      command: claude -p
+      resume_command: claude -p --continue
+    wrapper:
+      provider_kind: claude
+      command: ./run-agent.sh
+`);
+
+  const loaded = await loadWorkflowFromFile(workflowPath);
+  assert.equal(loaded.config.agents.providers.claude.resume_command, 'claude -p --continue');
+  assert.equal(loaded.config.agents.providers.wrapper.resume_command, null);
 });
