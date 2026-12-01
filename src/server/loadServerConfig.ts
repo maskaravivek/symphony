@@ -5,6 +5,7 @@ import { parse as parseYaml } from 'yaml';
 import { SymphonyConfigError } from '../utils/errors.js';
 import { expandHomeDir } from '../utils/fs.js';
 import type { ServerConfig, ServerRepoConfig } from './types.js';
+import { normalizeChiefOfStaffConfig } from '../chiefOfStaff/config.js';
 
 type AnyRecord = Record<string, unknown>;
 
@@ -84,6 +85,7 @@ export function normalizeServerConfig(raw: unknown, configPath: string): ServerC
       max_concurrent_agents: asPositiveNumber(agentRaw.max_concurrent_agents, 'agent.max_concurrent_agents'),
     },
     repos,
+    chief_of_staff: normalizeChiefOfStaffConfig(raw.chief_of_staff, configPath),
   };
 }
 

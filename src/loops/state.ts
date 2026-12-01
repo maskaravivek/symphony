@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { readRunState, type RunState } from '../status/runState.js';
 import type { WorkflowConfig } from '../workflow/types.js';
+import { withJobLoops } from '../jobs/jobs.js';
 
 export const loopWorkspace = (config: WorkflowConfig, id: string) => path.join(config.workspace.root, '_loops', id);
 export async function readLoopState(config: WorkflowConfig, id: string, recover = false): Promise<RunState | null> {
@@ -35,7 +36,8 @@ export async function readLoopState(config: WorkflowConfig, id: string, recover 
   return state;
 }
 export async function scanLoopStates(config: WorkflowConfig): Promise<RunState[]> {
-  const states = await Promise.all(config.loops.map(loop => readLoopState(config,loop.id)));
+  const { loops } = await withJobLoops(config);
+  const states = await Promise.all(loops.map(loop => readLoopState(config,loop.id)));
   return states.filter((state):state is RunState=>state!==null);
 }
 
@@ -52,7 +54,7 @@ export async function recordLoopInput(config:WorkflowConfig,id:string,session:st
   return commentId;
 }
 export async function requestLoopResume(config:WorkflowConfig,id:string,session:string|null):Promise<boolean> {
-  if (!config.loops.some(loop=>loop.id===id && loop.enabled)) return false;
+  if (!(await withJobLoops(config)).loops.some(loop=>loop.id===id && loop.enabled)) return false;
   const {updateRunState}=await import('../status/runState.js');
   let resumed=false;
   await updateRunState(loopWorkspace(config,id),current=>{

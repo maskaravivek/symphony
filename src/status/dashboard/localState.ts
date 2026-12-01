@@ -1,4 +1,5 @@
 import type { Dirent } from 'node:fs';
+import { isJobId, withJobLoops } from '../../jobs/jobs.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
@@ -361,7 +362,8 @@ function loopSummaryFor(
   activity: { triggered: EpisodeEvent | null; outcome: EpisodeEvent | null },
   now: Date,
 ): LoopSummary {
-  const intervalMs = Number.isFinite(loop.interval_ms) && loop.interval_ms > 0 ? loop.interval_ms : null;
+  // Jobs never come due again on their own, so they have no next due time.
+  const intervalMs = Number.isFinite(loop.interval_ms) && loop.interval_ms > 0 && !isJobId(loop.id) ? loop.interval_ms : null;
   let status: LoopSummary['status'];
   let lastStarted: string | null;
   let lastFinished: string | null;
@@ -506,7 +508,8 @@ function emptyLocalState(source: DashboardRepoSource, now: Date): RepoLocalState
 /** Reads everything local for one repo (no GitHub calls) and derives the repo read models. */
 export async function loadRepoLocalState(source: DashboardRepoSource, options: LocalStateOptions = {}): Promise<RepoLocalState> {
   const now = options.now ?? new Date();
-  const config = source.config;
+  // One-off jobs run through the loop machinery, so they appear alongside the workflow's scheduled loops.
+  const config = source.config ? await withJobLoops(source.config) : source.config;
   const root = source.workspace_root;
   if (!config || !root) return emptyLocalState(source, now);
   const staleAfterMs = options.staleAfterMs ?? DEFAULT_STALE_AFTER_MS;
@@ -868,7 +871,7 @@ export async function loadRepoLocalState(source: DashboardRepoSource, options: L
 
   // Counts.
   const counts = emptyCounts();
-  counts.loops = config.loops.length;
+  counts.loops = config.loops.filter((loop) => !isJobId(loop.id)).length;
   counts.epics_coordinating = epics.filter((epic) => epic.status === 'coordinating').length;
   for (const task of tasks) {
     if (task.kind === 'epic') continue;

@@ -42,13 +42,68 @@ For macOS background operation, adapt [`ops/com.mangoappstudio.symphony-telegram
 - Reply directly to a question to record your answer and requeue the paused issue.
 - Reply to an outcome with follow-up instructions to request another run of an open, eligible issue.
 - `/status` lists known task statuses. `/help` explains the available commands.
+- Anything else goes to your [chief of staff](#chief-of-staff).
 - Questions, human handoffs, and failures that need intervention notify promptly. Completed epics and exhausted PR feedback rounds link to GitHub for review. Routine completions, cancellations, automatic retries, and recovery are collected for the daily brief. Existing historical outcomes are baselined on first observation. Completed runs and merged PRs are reported separately.
 
-The repository ID and issue number are attached to every task message. Replies use persisted message IDs, so identical issue numbers in different repositories cannot be confused. Unknown replies and stale question replies are rejected. Only the explicit `/new` command creates issues; ordinary unthreaded messages do not.
+The repository ID and issue number are attached to every task message. Replies use persisted message IDs, so identical issue numbers in different repositories cannot be confused. Unknown replies and stale question replies are rejected. Only the explicit `/new` command creates issues directly; ordinary unthreaded messages go to the chief of staff, which decides what to do with them.
 
 Instructions sent while an agent runs are saved immediately and queued after the active run finishes. They are **not live steering**. The next run continues the agent's previous conversation (`codex exec resume` for Codex, `claude -p --resume` for Claude) when that session still exists, so it keeps what it already read and decided. The bridge checks the agent's last-consumed GitHub comment ID before requesting another run. Closed, blocked, ignored, and interactive tasks are not automatically resumed. Existing workflow concurrency, dependencies, retry limits, and review policies still apply. A queued task may therefore wait or require manual attention.
 
 Grooming automatically queues bounded work once the brief is ready. When grooming needs a decision, reply to the Telegram alert to send the decision back through grooming. If you explicitly requested a planning pass, Symphony posts the plan and alerts you. Reply `implement` to approve implementation, or send feedback to request a revised plan.
+
+## Chief of staff
+
+Anything you send that isn't a command and isn't a reply to a task message goes to your **chief of staff**: one
+ongoing Claude Code conversation that runs on the Symphony host with full permissions. Use it to work from
+Telegram: "what's stuck?", "start on the export bug in mdedit", "deploy ratelens to staging", "reproduce the crash
+from this screenshot", or anything else.
+
+- It decides what to do: answers status questions, creates GitHub issues for code changes (with
+  `requires-grooming` unless you say to start right away), starts [background jobs](#background-jobs) for longer
+  hands-on work, and does short tasks (deploy scripts, tests, checks) itself.
+- It asks before production deploys, App Store or Play submissions, deleting data or branches, spending money,
+  or messaging anyone else. Reply to its question to answer.
+- Photos and files (up to 20 MB) you send are saved locally and given to it. Replies to its messages continue the
+  conversation; messages sent while it works are handled together in its next turn.
+- 👀 on your message means it was picked up. Its final message is the reply; longer work sends progress updates.
+- `/cos` shows its status, `/stop` ends the current turn, and `/cos reset` starts a new conversation.
+
+It runs `claude -p` turns one at a time in `~/.symphony/chief-of-staff/`, resuming the same Claude session each
+turn. A new conversation starts weekly (or on `/cos reset`); `NOTES.md` in that folder is its long-term memory and
+carries over. `CLAUDE.md` there is regenerated from your repositories each time the bridge starts. Each turn's
+prompt and output are kept in `.turns/`. A turn has a 30-minute limit. If the bridge restarts mid-turn, the turn
+is retried and the agent is told to check what already happened.
+
+A guard hook (`symphony cos-guard`) blocks a short list of catastrophic or credential-leaking commands: `sudo`,
+recursive deletes of the home folder, top-level folders, project roots or repository checkouts, reading SSH keys,
+keychain secrets or Symphony's Telegram token and state, force-pushing or deleting `main`/`master`, deleting
+GitHub repositories, and raw disk writes. Everything else is allowed.
+
+The agent never sees the bot token. It sends progress messages and files through `symphony telegram-send`, which
+queues them in the bridge's state directory for the bridge to deliver.
+
+Configure it in `symphony.config.yml` under `chief_of_staff` (see `symphony.config.example.yml`): `enabled`,
+`command` (a `claude -p … --output-format stream-json` invocation), `workspace`, `turn_timeout_ms` and
+`session_max_age_ms`. It needs a signed-in Claude Code on the host; for launchd, `claude setup-token` with
+`CLAUDE_CODE_OAUTH_TOKEN` in the service environment is the most reliable.
+
+## Background jobs
+
+A job is one-off agent work in a fresh checkout of a repository, without a GitHub issue: reproduce a bug, test
+something, investigate a failure. The chief of staff starts them, and you can too:
+
+```sh
+node bin/symphony.js job start -c symphony.config.yml --repo mdedit --title "Reproduce export crash" --prompt-file brief.md
+node bin/symphony.js job list -c symphony.config.yml
+node bin/symphony.js job show job-1a2b3c4d -c symphony.config.yml
+node bin/symphony.js job cancel job-1a2b3c4d -c symphony.config.yml
+```
+
+Jobs run through the scheduled-loop machinery in `<workspace root>/_loops/<job id>`, within the orchestrator's
+concurrency and usage limits. The orchestrator picks a new job up within seconds rather than at its next poll.
+When a job finishes, its result is sent to Telegram straight away; reply to it to continue the job with more
+instructions. A job can ask a question with `SYMPHONY_PAUSE` like any loop. Jobs appear on the dashboard as tasks.
+Finished jobs and their checkouts are removed after seven days.
 
 ## Images
 

@@ -22,6 +22,7 @@ import { requiredToolsForWorkflow } from './doctor/requiredTools.js';
 import { labelsForWorkflow, routingProblems } from './doctor/labels.js';
 import { runTelegramBridge, type TelegramBridgeOptions } from './telegram/runBridge.js';
 import { pairTelegram } from './telegram/pair.js';
+import { registerChiefOfStaffCommands } from './jobs/cli.js';
 import { writeOrchestratorHeartbeat } from './status/heartbeat.js';
 import type { OrchestratorHeartbeat } from './status/dashboardTypes.js';
 
@@ -618,6 +619,8 @@ async function main(): Promise<void> {
     .option('--token-file <path>', 'Local bot token file (or use SYMPHONY_TELEGRAM_BOT_TOKEN)')
     .requiredOption('--state-dir <path>', 'New private durable state directory')
     .action(pairTelegram);
+
+  registerChiefOfStaffCommands(program);
 
   await program.parseAsync(process.argv);
 }

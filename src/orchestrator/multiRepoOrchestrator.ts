@@ -1,7 +1,7 @@
 import { loadServerConfigFromFile } from '../server/loadServerConfig.js';
 import type { ServerConfig, ServerRepoConfig } from '../server/types.js';
 import { log } from '../utils/log.js';
-import { sleep } from '../utils/sleep.js';
+import { sleepUnlessWoken } from '../jobs/jobs.js';
 import { Orchestrator } from './orchestrator.js';
 import { RepositorySync } from '../server/repositorySync.js';
 
@@ -46,7 +46,8 @@ export class MultiRepoOrchestrator {
         });
       });
       const interval = this.lastGoodConfig?.polling.interval_ms ?? 30_000;
-      await sleep(interval);
+      await sleepUnlessWoken(interval, () => [...this.runtimes.values()]
+        .map((entry) => entry.orchestrator.workspaceRoot()).filter((root): root is string => root !== null), () => this.stopped);
     }
   }
 

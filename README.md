@@ -46,6 +46,6 @@ Once Symphony is running, add `ready-for-agent` (or your configured readiness la
 
 - **Multiple repositories** — start from [the server config example](symphony.config.example.yml) and pass `--config` in place of `--workflow`.
 - **Workflow policies and operations** — see the [operations guide](docs/operations.md) for routing, issue grooming, review gates, workspace maintenance, and scheduled runs.
-- **Telegram** — use the [optional bridge](docs/telegram.md) for issue intake, private replies to agent questions, and notifications.
+- **Telegram** — use the [optional bridge](docs/telegram.md) for issue intake, private replies to agent questions, and notifications. Anything else you send goes to a [chief of staff](docs/telegram.md#chief-of-staff) agent that can answer questions, create issues, start [background jobs](docs/telegram.md#background-jobs) and do hands-on work.
 
 Adapted from [OpenAI's Symphony specification](https://openai.com/index/open-source-codex-orchestration-symphony/) for GitHub Issues.

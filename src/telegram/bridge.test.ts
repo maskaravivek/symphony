@@ -426,3 +426,96 @@ test('a reply that cannot resume keeps its explanation and receives no success r
  {tasks:async()=>[entry],comment:async()=>100,resume:async()=>false},state,{chatId:123,userId:456},async()=>{});
  await b.receive(fixture().reply(505));assert.equal(sent.length,1);assert.match(sent[0]!,/needs manual attention/);assert.deepEqual(reactions,[]);
 });
+
+function chiefOfStaffFixture(tasks: BridgeTask[] = [task()]) {
+  const sent: string[] = [];
+  const enqueued: Array<{ update_id: number; message_id: number; text: string; reply_to_text?: string; attachments: string[] }> = [];
+  const calls: string[] = [];
+  const resumed: string[] = [];
+  const state: BridgeState = { offset: 0, seen: {}, messages: {}, pending: {} };
+  const inbox = path.join(os.tmpdir(), `cos-inbox-${process.pid}-${Math.random().toString(16).slice(2)}`);
+  const api: TelegramApi = {
+    updates: async () => [],
+    send: async (text) => { sent.push(text); return 500 + sent.length; },
+    downloadImage: async () => ({ bytes: Buffer.from([0x89, 0x50, 0x4e, 0x47]), extension: 'png' }),
+    downloadFile: async () => Buffer.from('log line\n'),
+  };
+  const bridge = new TelegramBridge(api, {
+    tasks: async () => tasks,
+    comment: async () => 100,
+    resume: async (entry) => { resumed.push(entry.key); return true; },
+  }, state, { chatId: 123, userId: 456 }, async () => {}, 'telegram', { now: () => new Date('2026-10-28T12:00:00Z') }, {
+    inbox,
+    enqueue: async (message) => { enqueued.push(message); return true; },
+    stop: async () => { calls.push('stop'); return false; },
+    reset: async () => { calls.push('reset'); },
+    describe: () => 'Chief of staff: idle.',
+  });
+  const message = (update: number, fields: Partial<NonNullable<TelegramUpdate['message']>>): TelegramUpdate => ({ update_id: update, message: {
+    message_id: update * 10, chat: { id: 123, type: 'private' }, from: { id: 456 }, ...fields,
+  } });
+  return { bridge, state, sent, enqueued, calls, resumed, message, inbox };
+}
+
+test('messages without a task route to the chief of staff; task replies keep their existing routing', async () => {
+  const f = chiefOfStaffFixture();
+  await f.bridge.notify(); // Sends the question as message 501.
+  await f.bridge.receive(f.message(1, { text: 'deploy ratelens to staging' }));
+  assert.deepEqual(f.enqueued.map((m) => [m.update_id, m.message_id, m.text]), [[1, 10, 'deploy ratelens to staging']]);
+  assert.equal(f.state.messages['10']?.key, '$cos');
+
+  await f.bridge.receive(f.message(2, { text: 'Yes', reply_to_message: { message_id: 501, text: 'Include tablets?' } }));
+  assert.deepEqual(f.resumed, ['repo#12']);
+  assert.equal(f.enqueued.length, 1);
+
+  await f.bridge.receive(f.message(3, { text: 'what about this?', reply_to_message: { message_id: 7, text: 'an old message' } }));
+  assert.equal(f.enqueued.at(-1)?.reply_to_text, 'an old message');
+
+  await f.bridge.rememberChiefOfStaffMessages([900]);
+  await f.bridge.receive(f.message(4, { text: 'go ahead', reply_to_message: { message_id: 900, text: 'Deploy to prod?' } }));
+  assert.deepEqual(f.enqueued.at(-1), { update_id: 4, message_id: 40, text: 'go ahead', reply_to_text: 'Deploy to prod?', attachments: [], received_at: f.enqueued.at(-1)!['received_at' as never] });
+  assert.equal(f.state.offset, 5);
+  assert.equal(f.sent.some((text) => /Reply to one of my task messages/.test(text)), false);
+});
+
+test('chief of staff commands, photos and files', async () => {
+  const f = chiefOfStaffFixture([]);
+  await f.bridge.receive(f.message(1, { text: '/stop' }));
+  await f.bridge.receive(f.message(2, { text: '/cos' }));
+  await f.bridge.receive(f.message(3, { text: '/cos reset' }));
+  assert.deepEqual(f.calls, ['stop', 'reset']);
+  assert.deepEqual(f.sent, ['Nothing is running. (Use /status for Symphony tasks.)', 'Chief of staff: idle.', 'Done. Your next message starts a new conversation (my NOTES.md carries over).']);
+  await f.bridge.receive(f.message(4, { text: '/new' }));
+  assert.equal(f.enqueued.length, 0, '/new stays an intake command');
+
+  await f.bridge.receive(f.message(5, { caption: 'this layout is broken', photo: [{ file_id: 'p', file_unique_id: 'u', width: 10, height: 10 }] }));
+  assert.equal(f.enqueued.at(-1)?.text, 'this layout is broken');
+  assert.equal(await fs.readFile(f.enqueued.at(-1)!.attachments[0]!, 'utf8').then(() => true), true);
+  assert.match(f.enqueued.at(-1)!.attachments[0]!, /5-1\.png$/);
+
+  await f.bridge.receive(f.message(6, { caption: 'crash log', document: { file_id: 'd', file_unique_id: 'v', mime_type: 'text/plain', file_name: '../crash log.txt' } }));
+  const file = f.enqueued.at(-1)!.attachments[0]!;
+  assert.equal(path.dirname(file), f.inbox);
+  assert.match(path.basename(file), /^6-crash_log\.txt$/);
+  assert.equal(await fs.readFile(file, 'utf8'), 'log line\n');
+});
+
+test('a finished job reports its result right away and a reply continues it', async () => {
+  const job = { key: 'mdedit#loop:job-1a2b3c4d', lastMessage: 'Reproduced: export.ts throws on empty docs.', state: {
+    loop_id: 'job-1a2b3c4d', session_id: 's1', attempt: 1, status: 'agent-running', issue_number: null, issue_title: 'Job: Export crash',
+    issue_identifier: 'x', issue_url: 'https://github.com/me/mdedit/issues', updated_at: '2026-10-28T11:00:00Z',
+  } as RunState };
+  const f = chiefOfStaffFixture([job]);
+  await f.bridge.notify();
+  assert.equal(f.sent.length, 0);
+  job.state = { ...job.state, status: 'completed', finished_at: '2026-10-28T11:30:00Z', updated_at: '2026-10-28T11:30:00Z' };
+  await f.bridge.notify();
+  assert.equal(f.sent.length, 1);
+  assert.match(f.sent[0]!, /^mdedit#loop:job-1a2b3c4d: Job: Export crash\n\n\nReproduced: export\.ts throws/);
+  assert.match(f.sent[0]!, /Reply here to continue this job\.$/);
+  await f.bridge.notify();
+  assert.equal(f.sent.length, 1);
+  await f.bridge.receive(f.message(1, { text: 'try the iPad build too', reply_to_message: { message_id: 501 } }));
+  assert.deepEqual(f.resumed, ['mdedit#loop:job-1a2b3c4d']);
+  assert.equal(f.enqueued.length, 0);
+});

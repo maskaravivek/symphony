@@ -1,4 +1,6 @@
 import { readLoopState, loopWorkspace } from '../loops/state.js';
+import { JOB_RETENTION_MS, consumeWake, isJobId, listJobs, readJob, removeJobRecord, withJobLoops } from '../jobs/jobs.js';
+import { ownsLinkedWorktree, removeLinkedWorktree } from '../workspace/linkedWorktrees.js';
 import { nodeRuntimeInstructions } from '../utils/runtimePaths.js';
 import { readPreparation, writePreparation, clearPreparation } from '../workspace/preparation.js';
 import { GROOMING_LABEL, groomingSource, groomingInstructions, parseGroomingResult, groomingBrief } from '../grooming/grooming.js';
@@ -740,6 +742,7 @@ export class Orchestrator {
   private preparationJobs = new Map<string, Promise<void>>();
   private allocationTail: Promise<void> = Promise.resolve();
   private runningLoops = new Map<string, RunningLoop>();
+  private cancellingJobs = new Set<string>();
   private retries = new Map<string, RetryEntry>();
   private conflictQueue = new Map<number, ConflictEntry>();
   private lastConflictScanAtMs = 0;
@@ -884,6 +887,7 @@ export class Orchestrator {
 
   private async sleepUntilNextTick(intervalMs: number): Promise<void> {
     if (this.stopped) return;
+    let wakePoll: NodeJS.Timeout | null = null;
     await new Promise<void>((resolve) => {
       const timeout = setTimeout(resolve, intervalMs);
       const wake = () => {
@@ -891,9 +895,19 @@ export class Orchestrator {
         resolve();
       };
       this.wakeRunLoop = wake;
+      // A new job (or a cancelled one) asks for an early tick through a wake file.
+      wakePoll = setInterval(() => {
+        const root = this.workspaceRoot();
+        if (root) void consumeWake([root]).then((woke) => { if (woke) wake(); });
+      }, 3_000);
     }).finally(() => {
+      if (wakePoll) clearInterval(wakePoll);
       this.wakeRunLoop = null;
     });
+  }
+
+  workspaceRoot(): string | null {
+    return this.lastGoodWorkflow?.config.workspace.root ?? null;
   }
 
   async tickOnce(options: { maxNewDispatches?: number | null } = {}): Promise<void> {
@@ -3871,7 +3885,43 @@ export class Orchestrator {
     }
   }
 
-  private async dispatchScheduledLoops(config: WorkflowConfig, capacity: DispatchCapacity): Promise<void> {
+  /** Cancel running jobs the user cancelled, and remove finished jobs (and their checkouts) after the retention period. */
+  private async reconcileJobs(config: WorkflowConfig): Promise<void> {
+    for (const job of await listJobs(config)) {
+      const running = this.runningLoops.get(job.id);
+      if (job.cancelled_at && running && !this.cancellingJobs.has(job.id)) {
+        this.cancellingJobs.add(job.id);
+        void (async () => {
+          await running.cancel('cancelled by user');
+          await running.done;
+          await updateRunState(loopWorkspace(config, job.id), (cur) => cur ? {
+            ...cur, status: 'cancelled', workflow_outcome: 'cancelled', retry_not_before: null, last_error: 'Cancelled by user',
+            worker_pid: null, loop_coordinator_pid: null, finished_at: new Date().toISOString(), updated_at: new Date().toISOString(),
+          } : null);
+          log('info', 'job_cancelled', { repo_id: this.repoId ?? undefined, loop_id: job.id });
+        })().finally(() => this.cancellingJobs.delete(job.id));
+        continue;
+      }
+      if (running || Date.now() - Date.parse(job.created_at) < JOB_RETENTION_MS) continue;
+      const state = await readLoopState(config, job.id).catch(() => null);
+      if (state && ['preparing', 'agent-running', 'finalizing'].includes(state.status)) continue;
+      const workspace = loopWorkspace(config, job.id);
+      try {
+        if (await ownsLinkedWorktree(config.workspace.root, workspace)) await removeLinkedWorktree(config.workspace, workspace);
+        else await fs.rm(workspace, { recursive: true, force: true });
+        await removeJobRecord(config, job.id);
+        log('info', 'job_pruned', { repo_id: this.repoId ?? undefined, loop_id: job.id });
+      } catch (error) {
+        log('warn', 'job_prune_failed', { repo_id: this.repoId ?? undefined, loop_id: job.id, error: error instanceof Error ? error.message : String(error) });
+      }
+    }
+  }
+
+  private async dispatchScheduledLoops(baseConfig: WorkflowConfig, capacity: DispatchCapacity): Promise<void> {
+    await this.reconcileJobs(baseConfig).catch((error) => {
+      log('warn', 'job_reconcile_failed', { repo_id: this.repoId ?? undefined, error: error instanceof Error ? error.message : String(error) });
+    });
+    const config = await withJobLoops(baseConfig);
     if (config.loops.length === 0) return;
     const maxConcurrent = this.maxConcurrentAgentsOverride ?? config.agent.max_concurrent_agents;
 
@@ -3978,13 +4028,14 @@ export class Orchestrator {
     let cancelAgent: ((reason: string) => Promise<void>) | null = null;
     const workspacePath = loopWorkspace(config,loop.id);
     const previous = await readLoopState(config,loop.id,true);
+    const job = isJobId(loop.id) ? await readJob(config,loop.id) : null;
     const resume = previous?.status === 'retry-wait';
     const now = new Date().toISOString(), runId = resume ? previous.loop_run_id! : randomUUID();
     const state: RunState = {
       repo_id:this.repoId,owner:config.tracker.owner,repo:config.tracker.repo,loop_id:loop.id,loop_run_id:runId,loop_run_started_at:resume ? previous.loop_run_started_at ?? previous.started_at ?? now : now,
       loop_coordinator_pid:process.pid,loop_inputs:resume?previous.loop_inputs:[],loop_resume_requested:false,
       issue_id:`loop:${loop.id}`,issue_number:null,issue_identifier:`${config.tracker.owner}/${config.tracker.repo}#loop-${loop.id}`,
-      issue_title:`Scheduled loop: ${loop.id}`,issue_url:`https://github.com/${config.tracker.owner}/${config.tracker.repo}/issues`,
+      issue_title:job ? `Job: ${job.title}` : `Scheduled loop: ${loop.id}`,issue_url:`https://github.com/${config.tracker.owner}/${config.tracker.repo}/issues`,
       workspace_path:workspacePath,workspace_strategy:'durable_issue_workspace',attempt:resume?previous.attempt:1,
       preparation_failure_count:resume?previous.preparation_failure_count:0,preparation_incomplete:true,
       session_id:randomUUID(),codex_thread_id:null,codex_mode:null,pause_reason:null,worker_pid:null,
@@ -4019,6 +4070,7 @@ export class Orchestrator {
   ): Promise<void> {
     const provider = config.agents.providers[loop.provider ?? config.agents.default]!;
     signal.throwIfAborted();
+    const job = isJobId(loop.id) ? await readJob(config, loop.id) : null;
     const workspacePath = path.join(config.workspace.root, '_loops', loop.id);
     const prior = await readLoopState(config,loop.id,true);
     const previousMessage = resume ? await this.readLastMessage(prior?.last_message_path ?? '') : '';
@@ -4033,7 +4085,7 @@ export class Orchestrator {
       id: `loop:${loop.id}`,
       identifier: `${config.tracker.owner}/${config.tracker.repo}#loop-${loop.id}`,
       number: null,
-      title: `Scheduled loop: ${loop.id}`,
+      title: job ? `Job: ${job.title}` : `Scheduled loop: ${loop.id}`,
       description: loop.prompt,
       priority: null,
       state: 'scheduled',
@@ -4112,11 +4164,15 @@ export class Orchestrator {
       payload: event.payload,
     }));
     const inputs = (await readLoopState(config,loop.id,true))?.loop_inputs ?? [];
-    const prompt = `# Symphony Scheduled Loop: ${loop.id}
+    const prompt = `${job ? `# Symphony Job: ${job.id}
 
 ${loop.prompt}
 
-This is one scheduled invocation. Complete one bounded pass, preserve normal repository review boundaries, and leave durable evidence of what you inspected and changed.
+This is a one-off job requested by the user, usually through their chief of staff on Telegram. Do the work in this checkout, then end with a concise result for the user (what you did, what you found, links to any issues or PRs you created). Your final message is sent to them on Telegram.` : `# Symphony Scheduled Loop: ${loop.id}
+
+${loop.prompt}
+
+This is one scheduled invocation. Complete one bounded pass, preserve normal repository review boundaries, and leave durable evidence of what you inspected and changed.`}
 
 If you need user input, stop and end your response with:
 SYMPHONY_PAUSE

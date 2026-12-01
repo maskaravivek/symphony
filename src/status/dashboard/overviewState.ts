@@ -1,4 +1,5 @@
 import { lastAgentActivity, readAgentUsage } from '../../dashboard/agentLog.js';
+import { isJobId } from '../../jobs/jobs.js';
 import type { ArtifactAccess } from '../../dashboard/artifacts.js';
 import type {
   AttentionItem,
@@ -469,7 +470,7 @@ export function upcomingLoops(loops: LoopSummary[]): LoopSummary[] {
     return Number.isFinite(ms) ? ms : Number.POSITIVE_INFINITY;
   };
   return loops
-    .filter((loop) => loop.enabled)
+    .filter((loop) => loop.enabled && !isJobId(loop.loop_id))
     .sort((a, b) => dueMs(a) - dueMs(b) || a.repo_id.localeCompare(b.repo_id) || a.loop_id.localeCompare(b.loop_id));
 }
 

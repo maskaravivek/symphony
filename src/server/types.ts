@@ -1,3 +1,5 @@
+import type { ChiefOfStaffConfig } from '../chiefOfStaff/config.js';
+
 export interface ServerPollingConfig {
   interval_ms: number;
 }
@@ -18,4 +20,5 @@ export interface ServerConfig {
   repository_sync: { enabled: boolean; interval_ms: number };
   agent: ServerAgentConfig;
   repos: ServerRepoConfig[];
+  chief_of_staff: ChiefOfStaffConfig;
 }

@@ -5,7 +5,9 @@ import { randomUUID, createHash } from 'node:crypto';
 import type { RunState } from '../status/runState.js';
 import { resolveIntake, type IntakeRepository } from './intakeRouting.js';
 import { messageImage, MAX_IMAGE_BYTES, TelegramMediaError, type TelegramImage, type DownloadedImage } from './media.js';
-import type { TelegramApi, TelegramUpdate } from './api.js';
+import { MAX_DOWNLOAD_BYTES, type TelegramApi, type TelegramUpdate } from './api.js';
+import type { ChiefOfStaffMessage } from '../chiefOfStaff/runner.js';
+import { isJobId } from '../jobs/jobs.js';
 
 export interface BridgeTask {
   key: string;
@@ -34,6 +36,7 @@ export interface BridgeBackend {
   awaitingHuman?(task: BridgeTask): Promise<boolean>;
   activity?(cursors: Record<string, number>): Promise<ActivityBatch[]>;
   storageAlerts?(): Promise<Array<{ key: string; blocked: boolean; minimum_free_gib: number }>>;
+  chiefOfStaffRepos?(): Promise<import('../chiefOfStaff/workspace.js').ChiefOfStaffRepo[]>;
   // Must be idempotent by marker. Never pass arbitrary Telegram text to a shell.
   comment(task: BridgeTask, marker: string, text: string): Promise<number>;
   // Recheck GitHub state and labels before changing lifecycle labels.
@@ -41,10 +44,23 @@ export interface BridgeBackend {
 }
 
 interface Target { key: string; session: string | null; question: boolean; handoff?: boolean }
+
+/** Messages that match no task go to the chief of staff (see src/chiefOfStaff). */
+export interface ChiefOfStaffRoute {
+  inbox: string;
+  enqueue(message: ChiefOfStaffMessage): Promise<boolean>;
+  stop(): Promise<boolean>;
+  reset(): Promise<void>;
+  describe(): string;
+}
+
+export const CHIEF_OF_STAFF_KEY = '$cos';
+const chiefOfStaffTarget = (): Target => ({ key: CHIEF_OF_STAFF_KEY, session: null, question: false });
 interface MediaGroup {
   updateId: number;
   text: string;
   replyId?: number;
+  replyText?: string;
   messageIds: number[];
   images: TelegramImage[];
   updatedAt: number;
@@ -124,13 +140,21 @@ export class TelegramBridge {
     private persist: () => Promise<void>,
     private namespace = 'telegram',
     private notifications: NotificationOptions = {},
+    private chiefOfStaff?: ChiefOfStaffRoute,
   ) {
     if (!Number.isInteger(notifications.hour ?? 9) || (notifications.hour ?? 9) < 0 || (notifications.hour ?? 9) > 23) throw new Error('Daily brief hour must be between 0 and 23');
     localSchedule(new Date(), notifications.timeZone); // Validate configuration before the polling loop starts.
   }
 
+  /** Remembers messages sent on the chief of staff's behalf so replies to them route back to it. */
+  async rememberChiefOfStaffMessages(messageIds: number[]): Promise<void> {
+    for (const id of messageIds) this.state.messages[String(id)] = chiefOfStaffTarget();
+    if (messageIds.length) await this.persist();
+  }
+
   private async taskMessage(task: BridgeTask, text: string, question = false, handoff?: boolean): Promise<void> {
-    const id = await this.api.send(`${short(task.key, 80)}: ${short(task.state.issue_title ?? task.state.issue_identifier, 100)}\n${task.state.issue_url ?? ''}\n\n${text}`);
+    const url = isJobId(task.state.loop_id) ? '' : task.state.issue_url ?? '';
+    const id = await this.api.send(`${short(task.key, 80)}: ${short(task.state.issue_title ?? task.state.issue_identifier, 100)}\n${url}\n\n${text}`);
     this.state.messages[String(id)] = { key: task.key, session: task.state.session_id, question, ...(handoff ? { handoff } : {}) };
   }
 
@@ -163,6 +187,13 @@ export class TelegramBridge {
       const fresh = !initializing && notificationState.startedAt && timestamp && Date.parse(timestamp) >= Date.parse(notificationState.startedAt);
       if (previous !== fingerprint && (previous !== undefined || fresh)) {
         for (const activity of taskActivities(task)) recordActivity(notificationState, activity);
+        // One-off jobs report their result right away; replying to it continues the job.
+        const jobKey = `$job:${task.key}`;
+        if (isJobId(task.state.loop_id) && task.state.status === 'completed' && this.state.seen[jobKey] !== fingerprint) {
+          const result = task.lastMessage.trim() || 'The job finished without a summary.';
+          await this.taskMessage(task, `${result.slice(0, 3600)}\n\nReply here to continue this job.`);
+          this.state.seen[jobKey] = fingerprint;
+        }
       }
       const action = requiredAction(task), actionKey = `$action:${task.key}`;
       const actionFingerprint = action ? createHash('sha256').update(action.key).digest('hex') : null;
@@ -224,8 +255,16 @@ export class TelegramBridge {
     if (message && message.chat.type === 'private' && message.chat.id === this.authorized.chatId &&
         message.from?.id === this.authorized.userId && !message.from.is_bot) {
       try {
-        const image = messageImage(message);
         const text = (message.text ?? message.caption ?? '').trim();
+        const replyId = message.reply_to_message?.message_id;
+        const replyText = message.reply_to_message ? (message.reply_to_message.text ?? message.reply_to_message.caption ?? '').trim() || undefined : undefined;
+        if (message.document && !/^image\/(jpeg|png|gif|webp)$/.test(message.document.mime_type ?? '') && this.routesToChiefOfStaff(replyId, text)) {
+          await this.fileToChiefOfStaff(text, replyText, update.update_id, message.message_id, message.document);
+          this.state.offset = update.update_id + 1;
+          await this.persist();
+          return;
+        }
+        const image = messageImage(message);
         if (image && message.media_group_id) {
           const groups = this.state.mediaGroups ??= {};
           const group = groups[message.media_group_id] ??= {
@@ -238,13 +277,14 @@ export class TelegramBridge {
             group.messageIds.push(message.message_id);
             group.images.push(image);
             if (text) group.text += `${group.text ? '\n\n' : ''}${text}`;
-            group.replyId ??= message.reply_to_message?.message_id;
+            group.replyId ??= replyId;
+            group.replyText ??= replyText;
             group.updatedAt = Date.now();
           }
         } else if (image) {
-          const target = await this.handleMedia(text, message.reply_to_message?.message_id, update.update_id, [image], message.message_id);
+          const target = await this.handleMedia(text, replyId, update.update_id, [image], message.message_id, replyText);
           if (target) this.state.messages[String(message.message_id)] = target;
-        } else if (text) await this.handleText(text, message.reply_to_message?.message_id, update.update_id, message.message_id);
+        } else if (text) await this.handleText(text, replyId, update.update_id, message.message_id, replyText);
       } catch (error) {
         if (!(error instanceof TelegramMediaError)) throw error;
         await this.api.send(error.message);
@@ -259,7 +299,7 @@ export class TelegramBridge {
     for (const [id, group] of Object.entries(this.state.mediaGroups ?? {})) {
       if (group.target || Date.now() - group.updatedAt < 2000) continue;
       try {
-        const target = await this.handleMedia(group.text, group.replyId, group.updateId, group.images, group.messageIds[0]);
+        const target = await this.handleMedia(group.text, group.replyId, group.updateId, group.images, group.messageIds[0], group.replyText);
         if (target) {
           group.target = target;
           for (const messageId of group.messageIds) this.state.messages[String(messageId)] = target;
@@ -274,9 +314,48 @@ export class TelegramBridge {
     }
   }
 
-  private async handleMedia(text: string, replyId: number | undefined, updateId: number, images: TelegramImage[], messageId?: number): Promise<Target | undefined> {
+  private async handleMedia(text: string, replyId: number | undefined, updateId: number, images: TelegramImage[], messageId?: number, replyText?: string): Promise<Target | undefined> {
     if (/^\/new(?:@\w+)?(?:\s|$)/.test(text)) return this.intake(text, updateId, images);
+    if (this.routesToChiefOfStaff(replyId, text)) return this.toChiefOfStaff(text, replyText, updateId, messageId, images);
     return this.handleReply(text || 'Image context supplied through Telegram.', replyId, updateId, images, messageId);
+  }
+
+  /** Plain messages and replies that match no task message (or reply to the chief of staff) go to it. */
+  private routesToChiefOfStaff(replyId: number | undefined, text: string): boolean {
+    if (!this.chiefOfStaff || /^\/new(?:@\w+)?(?:\s|$)/.test(text)) return false;
+    const target = replyId === undefined ? undefined : this.state.messages[String(replyId)];
+    return !target || target.key === CHIEF_OF_STAFF_KEY;
+  }
+
+  private async toChiefOfStaff(text: string, replyText: string | undefined, updateId: number, messageId: number | undefined, images: TelegramImage[] = []): Promise<Target> {
+    const cos = this.chiefOfStaff!;
+    const attachments: string[] = [];
+    if (images.length) {
+      if (!this.api.downloadImage) throw new TelegramMediaError('Image downloads are unavailable in this bridge.');
+      await fs.mkdir(cos.inbox, { recursive: true, mode: 0o700 });
+      for (const [index, image] of images.entries()) {
+        if ((image.file_size ?? 0) > MAX_IMAGE_BYTES) throw new TelegramMediaError('Images must be at most 8 MiB each.');
+        const downloaded = await this.api.downloadImage(image.file_id);
+        const file = path.join(cos.inbox, `${updateId}-${index + 1}.${downloaded.extension}`);
+        await fs.writeFile(file, downloaded.bytes, { mode: 0o600 });
+        attachments.push(file);
+      }
+    }
+    await cos.enqueue({ update_id: updateId, message_id: messageId ?? 0, text, reply_to_text: replyText, attachments, received_at: new Date().toISOString() });
+    return chiefOfStaffTarget();
+  }
+
+  private async fileToChiefOfStaff(text: string, replyText: string | undefined, updateId: number, messageId: number, document: { file_id: string; file_size?: number; file_name?: string }): Promise<void> {
+    const cos = this.chiefOfStaff!;
+    if (!this.api.downloadFile) throw new TelegramMediaError('File downloads are unavailable in this bridge.');
+    if ((document.file_size ?? 0) > MAX_DOWNLOAD_BYTES) throw new TelegramMediaError('Telegram only lets bots download files up to 20 MB. Share a link instead.');
+    const bytes = await this.api.downloadFile(document.file_id, MAX_DOWNLOAD_BYTES);
+    await fs.mkdir(cos.inbox, { recursive: true, mode: 0o700 });
+    const name = path.basename(document.file_name ?? 'file').replace(/[^A-Za-z0-9._-]/g, '_').replace(/^\.+/, '').slice(0, 100) || 'file';
+    const file = path.join(cos.inbox, `${updateId}-${name}`);
+    await fs.writeFile(file, bytes, { mode: 0o600 });
+    await cos.enqueue({ update_id: updateId, message_id: messageId, text, reply_to_text: replyText, attachments: [file], received_at: new Date().toISOString() });
+    this.state.messages[String(messageId)] = chiefOfStaffTarget();
   }
 
   private async imageMarkdown(repoId: string, updateId: number, images: TelegramImage[]): Promise<string> {
@@ -346,7 +425,18 @@ export class TelegramBridge {
     return target;
   }
 
-  private async handleText(text: string, replyId: number | undefined, updateId: number, messageId?: number): Promise<void> {
+  private async handleText(text: string, replyId: number | undefined, updateId: number, messageId?: number, replyText?: string): Promise<void> {
+    if (this.chiefOfStaff && /^\/stop(?:@\w+)?$/.test(text)) {
+      if (!(await this.chiefOfStaff.stop())) await this.api.send('Nothing is running. (Use /status for Symphony tasks.)');
+      return;
+    }
+    if (this.chiefOfStaff && /^\/cos(?:@\w+)?(?:\s+reset)?$/.test(text)) {
+      if (/reset$/.test(text)) {
+        await this.chiefOfStaff.reset();
+        await this.api.send('Done. Your next message starts a new conversation (my NOTES.md carries over).');
+      } else await this.api.send(this.chiefOfStaff.describe());
+      return;
+    }
     if (/^\/repos(?:@\w+)?$/.test(text)) {
       const repos = await this.backend.repositories?.() ?? [];
       await this.api.send(repos.map(repo => `${repo.id}: ${repo.repository}${repo.aliases?.length ? ` (aliases: ${repo.aliases.join(", ")})` : ''}`).join('\n') || 'No repositories configured for intake.');
@@ -358,7 +448,8 @@ export class TelegramBridge {
     }
     const tasks = await this.backend.tasks();
     if (/^\/(start|help)(?:@\w+)?$/.test(text)) {
-      await this.api.send('Symphony is connected. Use /repos to list repositories, /new <repo> <task> to capture an idea for grooming, /intakes to recover uncertain captures, /status or /questions. Reply to a task message to save instructions on GitHub and resume eligible tasks. You can attach photos or image files with /new in the caption, or reply with images to a task message. Running tasks consume follow-ups in a later run.');
+      await this.api.send(`Symphony is connected. Use /repos to list repositories, /new <repo> <task> to capture an idea for grooming, /intakes to recover uncertain captures, /status or /questions. Reply to a task message to save instructions on GitHub and resume eligible tasks. You can attach photos or image files with /new in the caption, or reply with images to a task message. Running tasks consume follow-ups in a later run.${this.chiefOfStaff
+        ? '\n\nAnything else you send goes to your chief of staff, who can answer questions, create issues, start background jobs and do hands-on work. /cos shows its status, /stop ends its current turn, /cos reset starts a new conversation.' : ''}`);
       return;
     }
     if (/^\/intakes(?:@\w+)?$/.test(text)) {
@@ -391,12 +482,20 @@ export class TelegramBridge {
       if (!sent) await this.api.send('No tasks waiting for input.');
       return;
     }
+    if (this.routesToChiefOfStaff(replyId, text)) {
+      if (messageId !== undefined) this.state.messages[String(messageId)] = chiefOfStaffTarget();
+      await this.toChiefOfStaff(text, replyText, updateId, messageId);
+      return;
+    }
     await this.handleReply(text, replyId, updateId, [], messageId);
   }
 
   private async handleReply(text: string, replyId: number | undefined, updateId: number, images: TelegramImage[] = [], messageId?: number): Promise<Target | undefined> {
     const tasks = await this.backend.tasks();
     const target = replyId === undefined ? undefined : this.state.messages[String(replyId)];
+    if (this.chiefOfStaff && (!target || target.key === CHIEF_OF_STAFF_KEY)) {
+      return this.toChiefOfStaff(text, undefined, updateId, messageId, images);
+    }
     const task = target && tasks.find((entry) => entry.key === target.key);
     if (!target) {
       await this.api.send('Reply to one of my task messages so I can identify the repository and issue. Use /questions for pending questions, or send an image with /new <repo> <task> as its caption.');

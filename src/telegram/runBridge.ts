@@ -16,6 +16,11 @@ import { TelegramMediaError } from './media.js';
 import { intakeAliases } from './intakeRouting.js';
 import { TelegramBotApi } from './api.js';
 import { TelegramBridge, loadBridgeState, saveBridgeState, type BridgeBackend, type BridgeTask } from './bridge.js';
+import { defaultChiefOfStaffConfig } from '../chiefOfStaff/config.js';
+import { ChiefOfStaff } from '../chiefOfStaff/runner.js';
+import { ensureChiefOfStaffWorkspace, inboxDirectory } from '../chiefOfStaff/workspace.js';
+import { PROTECTED_PATHS_ENV } from '../chiefOfStaff/guard.js';
+import { symphonyCliPath } from '../utils/runtimePaths.js';
 
 export interface TelegramBridgeOptions {
   attachmentConfig?: string;
@@ -110,6 +115,19 @@ export async function createBridgeBackend(options: { config?: string; workflow?:
           }
           return batch;
         } finally {store.close();}
+      }));
+    },
+    async chiefOfStaffRepos() {
+      return entries.map(entry => ({
+        id: entry.id,
+        repository: `${entry.config.tracker.owner}/${entry.config.tracker.repo}`,
+        aliases: intakeAliases(entry.config.tracker.repo),
+        workflow: entry.workflow,
+        checkout: path.dirname(entry.workflow),
+        workspaceRoot: entry.config.workspace.root,
+        providers: Object.keys(entry.config.agents.providers),
+        defaultProvider: entry.config.agents.default,
+        requiredLabels: entry.config.tracker.required_labels,
       }));
     },
     async repositories() {
@@ -211,7 +229,9 @@ export async function runTelegramBridge(options: TelegramBridgeOptions): Promise
   const lockResult = await acquireWorkflowLock({ workspaceRoot: stateDir, workflowPath: options.config ?? options.workflow ?? 'WORKFLOW.md', repoId: 'telegram', owner: null, repo: null });
   if (!lockResult.acquired) throw new Error('A Telegram bridge already owns this state directory');
   let stopped = false;
-  const stop = () => { stopped = true; };
+  let chiefOfStaff: ChiefOfStaff | null = null;
+  // Stop the chief of staff's agent right away: it runs in its own process group and would outlive the bridge.
+  const stop = () => { stopped = true; void chiefOfStaff?.stop('shutdown').catch(() => {}); };
   process.on('SIGINT', stop);
   process.on('SIGTERM', stop);
   try {
@@ -229,15 +249,54 @@ export async function runTelegramBridge(options: TelegramBridgeOptions): Promise
     const state = await loadBridgeState(statePath);
     const backend = await createBridgeBackend({ ...options, attachmentConfig: options.attachmentConfig ?? path.join(stateDir, 'attachments.json') });
     const api = new TelegramBotApi(token, chatId);
-    const bridge = new TelegramBridge(api, backend, state, { chatId, userId }, () => saveBridgeState(statePath, state), identity, {hour:Number(options.briefHour ?? 9),timeZone:options.briefTimezone ?? 'America/Toronto'});
-    console.log('Telegram bridge started. Only the configured private chat and user are authorized.');
+    const timeZone = options.briefTimezone ?? 'America/Toronto';
+    const configPath = options.config ? path.resolve(options.config) : null;
+    const cosConfig = configPath ? (await loadServerConfigFromFile(configPath)).chief_of_staff : defaultChiefOfStaffConfig();
+    let bridge: TelegramBridge | null = null;
+    if (cosConfig.enabled) {
+      const cosRepos = await backend.chiefOfStaffRepos?.() ?? [];
+      await ensureChiefOfStaffWorkspace({
+        workspace: cosConfig.workspace,
+        repos: cosRepos,
+        configPath,
+        workflowPath: configPath ? null : path.resolve(options.workflow ?? 'WORKFLOW.md'),
+        stateDir,
+        node: process.execPath,
+        cli: symphonyCliPath(),
+        timeZone,
+      });
+      chiefOfStaff = await ChiefOfStaff.open({
+        config: cosConfig,
+        stateDir,
+        telegram: api,
+        timeZone,
+        env: {
+          ...(configPath ? { SYMPHONY_CONFIG: configPath } : { SYMPHONY_WORKFLOW: path.resolve(options.workflow ?? 'WORKFLOW.md') }),
+          PATH: `${path.dirname(process.execPath)}:${process.env.PATH ?? ''}`,
+          [PROTECTED_PATHS_ENV]: cosRepos.map((repo) => repo.checkout).join(':'),
+        },
+        onSent: async (ids) => { await bridge?.rememberChiefOfStaffMessages(ids); },
+        log: (message) => console.error(message),
+      });
+    }
+    const cos = chiefOfStaff;
+    bridge = new TelegramBridge(api, backend, state, { chatId, userId }, () => saveBridgeState(statePath, state), identity, {hour:Number(options.briefHour ?? 9),timeZone},
+      cos ? { inbox: inboxDirectory(cosConfig.workspace), enqueue: (message) => cos.enqueue(message), stop: () => cos.stop(), reset: () => cos.reset(), describe: () => cos.describe() } : undefined);
+    console.log(`Telegram bridge started. Only the configured private chat and user are authorized.${cos ? ' Chief of staff is on.' : ''}`);
+    let lastNotify = 0;
     while (!stopped) {
       try {
-        await bridge.notify();
-        for (const update of await api.updates(state.offset)) {
+        // While the chief of staff works, poll quickly so its progress messages go out promptly.
+        if (!cos?.busy || Date.now() - lastNotify > 30_000) {
+          await bridge.notify();
+          lastNotify = Date.now();
+        }
+        await cos?.pump();
+        for (const update of await api.updates(state.offset, cos?.busy ? 3 : 30)) {
           if (stopped) break;
           await bridge.receive(update);
         }
+        await cos?.pump();
       } catch {
         // Do not log provider errors: they can contain tokens or private task content.
         console.error('Telegram bridge cycle failed; retrying in 10 seconds. Check connectivity, bot configuration, and GitHub access.');
@@ -245,6 +304,7 @@ export async function runTelegramBridge(options: TelegramBridgeOptions): Promise
       }
     }
   } finally {
+    await chiefOfStaff?.stop('shutdown').catch(() => {});
     process.off('SIGINT', stop);
     process.off('SIGTERM', stop);
     await lockResult.lock.release();
