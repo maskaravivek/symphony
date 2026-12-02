@@ -84,7 +84,8 @@ queues them in the bridge's state directory for the bridge to deliver.
 
 Configure it in `symphony.config.yml` under `chief_of_staff` (see `symphony.config.example.yml`): `enabled`,
 `command` (a `claude -p … --output-format stream-json` invocation), `workspace`, `turn_timeout_ms` and
-`session_max_age_ms`. It needs a signed-in Claude Code on the host; for launchd, `claude setup-token` with
+`session_max_age_ms`. The default command uses Haiku, which is enough for triage and delegation; heavy work
+runs as jobs or issue runs with each repo's own `WORKFLOW.md` command. It needs a signed-in Claude Code on the host; for launchd, `claude setup-token` with
 `CLAUDE_CODE_OAUTH_TOKEN` in the service environment is the most reliable.
 
 ## Background jobs

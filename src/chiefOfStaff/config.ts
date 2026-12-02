@@ -15,7 +15,7 @@ export interface ChiefOfStaffConfig {
 }
 
 export const DEFAULT_CHIEF_OF_STAFF_COMMAND =
-  'claude -p --model claude-opus-5-5 --permission-mode bypassPermissions --output-format stream-json --verbose';
+  'claude -p --model claude-haiku-5-5 --permission-mode bypassPermissions --output-format stream-json --verbose';
 
 export function defaultChiefOfStaffConfig(): ChiefOfStaffConfig {
   return {

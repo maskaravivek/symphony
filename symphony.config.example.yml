@@ -22,7 +22,7 @@ repos:
 # message that isn't a command or a reply to a task. On by default; these are the defaults.
 chief_of_staff:
   enabled: true
-  command: claude -p --model claude-opus-5-5 --permission-mode bypassPermissions --output-format stream-json --verbose
+  command: claude -p --model claude-haiku-5-5 --permission-mode bypassPermissions --output-format stream-json --verbose
   workspace: ~/.symphony/chief-of-staff
   turn_timeout_ms: 1800000      # 30 minutes per turn
   session_max_age_ms: 604800000 # start a new conversation weekly; NOTES.md carries over
