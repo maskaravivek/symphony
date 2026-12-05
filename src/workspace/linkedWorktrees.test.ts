@@ -8,7 +8,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { ensureLinkedWorktree, looksLikeCorruptObjects, ownsLinkedWorktree, removeLinkedWorktree, repairWorkspaceObjects } from './linkedWorktrees.js';
 import { WorkspaceManager } from './workspaceManager.js';
-import { disposableCheckout } from '../storage/checkoutSafety.js';
+import { disposableCheckout, protectedWorkReason } from '../storage/checkoutSafety.js';
 import { maintainStorage } from '../storage/maintenance.js';
 import type { WorkspaceConfig } from '../workflow/types.js';
 
@@ -273,6 +273,34 @@ test('ignored cache files and unstaged tracked build caches do not block cleanup
   assert.equal(await fs.readFile(path.join(slot, 'extra.tsbuildinfo'), 'utf8'), 'generated');
 });
 
+
+test('an ignored wrangler folder is disposable with only cache and tmp, and protected once it holds local state', async t => {
+  const { config, slot } = await fixture(t);
+  await ensureLinkedWorktree(config, slot);
+  await fs.appendFile(path.join(config.root, '.symphony', 'repository.git', 'info', 'exclude'), '\n.wrangler/\n');
+  await fs.mkdir(path.join(slot, '.wrangler', 'cache'), { recursive: true });
+  await fs.writeFile(path.join(slot, '.wrangler', 'cache', 'pages.json'), '{}');
+  assert.equal(await protectedWorkReason(slot, config), null);
+  await fs.mkdir(path.join(slot, '.wrangler', 'state'));
+  await fs.writeFile(path.join(slot, '.wrangler', 'state', 'db.sqlite'), 'data');
+  assert.match(await protectedWorkReason(slot, config) ?? '', /ignored path \.wrangler\/ is not a known generated output/);
+});
+
+test('a slot left half-removed is disposable, but missing files beside run state or other edits stay protected', async t => {
+  const { config, source, slot, root } = await fixture(t);
+  await fs.writeFile(path.join(source, 'NOTES.md'), 'notes');
+  await git(source, 'add', 'NOTES.md'); await git(source, 'commit', '-qm', 'notes fixture');
+  await git(source, 'push', path.join(root, 'remote.git'), 'main');
+  await ensureLinkedWorktree(config, slot);
+  await fs.rm(path.join(slot, 'NOTES.md'));
+  assert.equal(await protectedWorkReason(slot, config), null);
+  await fs.mkdir(path.join(slot, '.symphony'), { recursive: true });
+  await fs.writeFile(path.join(slot, '.symphony', 'run.json'), JSON.stringify({ status: 'paused', workspace_path: slot }));
+  assert.match(await protectedWorkReason(slot, config) ?? '', /uncommitted change in NOTES\.md/);
+  await fs.rm(path.join(slot, '.symphony', 'run.json'));
+  await fs.writeFile(path.join(slot, 'draft.txt'), 'work');
+  assert.match(await protectedWorkReason(slot, config) ?? '', /uncommitted change/);
+});
 
 test('PR feedback prefers its original linked worktree and falls back to a warm slot without disturbing edits', async t => {
   const {config, slot} = await fixture(t), original = path.join(config.root, '_pool_2');

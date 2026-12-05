@@ -64,7 +64,10 @@ export async function protectedWorkReason(workspace: string, config?: Pick<Works
       const uncommitted = (entry: string) => `uncommitted change in ${entry.slice(3)}${entries.length > 1 ? ` (${entries.length} changed files in all)` : ''}`;
       if (!linked) return uncommitted(entries[0]!);
       const caches = new Set(unstagedCacheChanges(dirty));
-      for (const entry of entries) {
+      // A slot with no run state whose only changes are missing tracked files is what an
+      // interrupted removal leaves behind. Everything in it is still in Git, so nothing is lost.
+      const halfRemoved = entries.every(entry => entry.startsWith(' D ')) && !(await exists(path.join(workspace, '.symphony', 'run.json')));
+      for (const entry of halfRemoved ? [] : entries) {
         if ((entry.startsWith(' M ') || entry.startsWith(' D ')) && caches.has(entry.slice(3))) continue;
         if (entry === ' M .symphony/verification.json' && await archivedTerminalEvidence(workspace)) continue;
         return uncommitted(entry);
@@ -85,6 +88,12 @@ export async function protectedWorkReason(workspace: string, config?: Pick<Works
       if (/(^|\/)local.properties$/.test(name)) {
         const contents = await fs.readFile(path.join(workspace, name), 'utf8');
         if (contents.split('\n').every(line => !line.trim() || line.startsWith('#') || /^sdk\.dir=/.test(line))) continue;
+      }
+      // Wrangler's own folder is ignored whole, so its children are not listed. Its cache and tmp
+      // are disposable; local dev state (.wrangler/state) may hold data and stays protected.
+      if (/(^|\/)\.wrangler\/$/.test(name)) {
+        const children = await fs.readdir(path.join(workspace, name));
+        if (children.every(child => child === 'cache' || child === 'tmp')) continue;
       }
       return `ignored path ${name} is not a known generated output (list it under workspace.generated_outputs if it is safe to delete)`;
     }
