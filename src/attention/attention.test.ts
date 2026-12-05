@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import {
-  attentionDirFor, attentionKey, formatAttentionMessage, listAttention, markAttentionNotified, parseAttentionBlocks,
+  attentionDirFor, attentionKey, formatAttentionMessage, issueTaskKey, listAttention, markAttentionNotified, parseAttentionBlocks,
   raiseAttention, readAttention, resolveAttention,
 } from './attention.js';
 
@@ -96,4 +96,15 @@ test('the store sits next to the config and messages say what to do', () => {
   assert.match(text, /What to do: Fix it/);
   assert.match(text, /Deadline: 2026-12-06 08:00 UTC/);
   assert.match(text, /"retry" to run it again/);
+});
+
+test('a command-line reminder links to an issue only when --repo and an issue ref are given', () => {
+  assert.equal(issueTaskKey('ai-photographer', 'maskaravivek/ai-photographer#34'), 'ai-photographer#34');
+  assert.equal(issueTaskKey('ai-photographer', '#34'), 'ai-photographer#34');
+  assert.equal(issueTaskKey('ai-photographer', ' 34 '), 'ai-photographer#34');
+  assert.equal(issueTaskKey(null, '#34'), null);
+  assert.equal(issueTaskKey('ai-photographer', 'weekly'), null);
+  assert.equal(issueTaskKey('ai-photographer', 'loop:weekly'), null);
+  assert.equal(issueTaskKey('ai-photographer', '#0'), null);
+  assert.equal(issueTaskKey('ai-photographer', null), null);
 });

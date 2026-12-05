@@ -3236,9 +3236,7 @@ export class Orchestrator {
         });
         await captureVerificationSnapshot(workspacePath, sessionArtifactDir, { code, signal });
         if (!cancelledReason) {
-          await this.raiseAgentAttention(lastMessagePath, {
-            type: 'task', repo_id: this.durableRepoId(config), ref: issue.identifier, url: issue.url,
-          });
+          await this.raiseAgentAttention(lastMessagePath, this.issueAttentionSource(config, issue));
         }
 
         if (cancelledReason) {
@@ -4172,6 +4170,14 @@ export class Orchestrator {
         action: 'Find and fix the cause (the dashboard or Symphony logs show the error), then reply "retry" to run it again.',
       });
     }
+  }
+
+  /** Linked to the run so the dashboard and Telegram can offer "retry" once the user has done what it asks. */
+  private issueAttentionSource(config: WorkflowConfig, issue: Issue): AttentionSource {
+    return {
+      type: 'task', repo_id: this.durableRepoId(config), ref: issue.identifier, url: issue.url,
+      task_key: this.repoId && issue.number !== null ? `${this.repoId}#${issue.number}` : null,
+    };
   }
 
   private loopAttentionSource(config: WorkflowConfig, loop: ScheduledLoopConfig): AttentionSource {

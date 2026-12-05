@@ -278,6 +278,23 @@ test('a triage reminder from the store offers queue, close and dismiss with dash
   assert.match(item.required_action ?? '', /queue it for an agent, close it, or dismiss/);
 });
 
+test('an agent reminder linked to its issue offers dismiss and retry and points at the issue', () => {
+  const base = {
+    id: '35c60402e9', key: 'permission:github-runner-registration-ai-photographer', kind: 'permission' as const,
+    summary: 'No self-hosted runner is registered, so issue #34 is blocked.', action: 'Register the runner.', deadline: null,
+    status: 'open' as const, first_seen: '2026-12-05T20:38:24.666Z', last_seen: '2026-12-05T20:38:24.666Z', count: 1,
+    notified_at: null, resolved_at: null, resolution: null,
+  };
+  const source = { type: 'task' as const, repo_id: 'ai-photographer', ref: 'maskaravivek/ai-photographer#34', url: 'https://github.com/maskaravivek/ai-photographer/issues/34' };
+  const linked = attentionFromStore({ ...base, source: { ...source, task_key: 'ai-photographer#34' } });
+  assert.deepEqual(linked.actions, ['resolve', 'retry']);
+  assert.equal(linked.task_key, 'ai-photographer/34');
+  assert.equal(linked.issue_number, 34);
+  assert.equal(linked.issue_url, source.url);
+  // Items raised before the link existed still offer only dismiss.
+  assert.deepEqual(attentionFromStore({ ...base, source }).actions, ['resolve']);
+});
+
 test('attention blocks are stripped from the context like pause blocks', () => {
   const text = 'I could not fix this.\n\nSYMPHONY_ATTENTION\nkind: connection\nsummary: token expired\nEND_SYMPHONY_ATTENTION\n\nSYMPHONY_PAUSE\nquestion: Reply when done?\nEND_SYMPHONY_PAUSE\n';
   assert.equal(stripPauseBlock(text), 'I could not fix this.');

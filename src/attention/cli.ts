@@ -2,7 +2,7 @@ import path from 'node:path';
 import type { Command } from 'commander';
 
 import {
-  ATTENTION_KINDS, attentionDirFor, describeAttentionSource, listAttention, raiseAttention, resolveAttention, type AttentionKind,
+  ATTENTION_KINDS, attentionDirFor, describeAttentionSource, issueTaskKey, listAttention, raiseAttention, resolveAttention, type AttentionKind,
 } from './attention.js';
 
 interface StoreOptions { config?: string; workflow?: string }
@@ -48,7 +48,7 @@ export function registerAttentionCommands(program: Command): void {
     .option('-t, --topic <name>', 'Short stable name (for example posthog); defaults to the summary')
     .option('-d, --deadline <iso>', 'ISO 8601 time the user must act by')
     .option('-r, --repo <id>', 'Repository the item is about')
-    .option('--ref <ref>', 'Issue, loop or job it came from')
+    .option('--ref <ref>', 'Issue, loop or job it came from; with --repo, an issue (#34 or owner/repo#34) links it so it can be retried')
     .action(async (options: StoreOptions & { kind: string; summary: string; action: string; topic?: string; deadline?: string; repo?: string; ref?: string }) => {
       if (!(ATTENTION_KINDS as readonly string[]).includes(options.kind)) throw new Error(`--kind must be one of: ${ATTENTION_KINDS.join(', ')}`);
       if (options.deadline && !Number.isFinite(Date.parse(options.deadline))) throw new Error('--deadline must be an ISO 8601 time');
@@ -58,7 +58,7 @@ export function registerAttentionCommands(program: Command): void {
         action: options.action,
         topic: options.topic ?? null,
         deadline: options.deadline ? new Date(options.deadline).toISOString() : null,
-        source: { type: 'agent', repo_id: options.repo ?? null, ref: options.ref ?? null },
+        source: { type: 'agent', repo_id: options.repo ?? null, ref: options.ref ?? null, task_key: issueTaskKey(options.repo, options.ref) },
       });
       console.log(item.count === 1 ? `Raised ${item.id}; the Telegram bridge will send it.` : `Updated open item ${item.id} (seen ${item.count}×); no new message.`);
     });

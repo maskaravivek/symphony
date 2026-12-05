@@ -60,6 +60,16 @@ export function attentionDirFor(configOrWorkflowPath: string): string {
   return path.join(path.dirname(path.resolve(configOrWorkflowPath)), '.symphony', 'attention');
 }
 
+/**
+ * Bridge task key for an item raised from the command line: `--repo ratelens --ref owner/ratelens#34`
+ * (or `#34`, `34`) links it to issue 34, so "retry" can rerun it. Null when the ref names no issue.
+ */
+export function issueTaskKey(repoId: string | null | undefined, ref: string | null | undefined): string | null {
+  if (!repoId || !ref) return null;
+  const number = /^(?:[^#\s]*#)?([1-9]\d*)$/.exec(ref.trim());
+  return number ? `${repoId}#${number[1]}` : null;
+}
+
 const slug = (value: string) => value.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80) || 'item';
 
 /**

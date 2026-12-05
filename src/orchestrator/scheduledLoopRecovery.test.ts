@@ -163,3 +163,11 @@ test('loop attention blocks become items, an exhausted loop raises one, and a la
  const open=await listAttention(attentionDir);
  assert.deepEqual(open.map(item=>[item.key,item.summary,item.source.ref]),[['connection:posthog','PostHog is not connected','quality']]);
 });
+
+test('attention an issue run raises is linked to that issue so it can be retried',async t=>{
+ const f=await fixture(t,'true'),{config}=f;
+ const issue={id:'I_34',identifier:'example/app#34',number:34,url:'https://github.com/example/app/issues/34'} as any;
+ const source=(o:Orchestrator)=>(o as any).issueAttentionSource(config,issue);
+ assert.deepEqual(source(new Orchestrator({workflowPath:f.workflow,repoId:'app'})),{type:'task',repo_id:'app',ref:'example/app#34',url:issue.url,task_key:'app#34'});
+ assert.equal(source(new Orchestrator({workflowPath:f.workflow})).task_key,null,'without a repo id there is no bridge key to retry by');
+});
