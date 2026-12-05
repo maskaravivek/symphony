@@ -519,3 +519,74 @@ test('a finished job reports its result right away and a reply continues it', as
   assert.deepEqual(f.resumed, ['mdedit#loop:job-1a2b3c4d']);
   assert.equal(f.enqueued.length, 0);
 });
+
+test('attention items are sent once, remind daily, and replies close, rerun or reach the chief of staff', async (t) => {
+  const { raiseAttention, listAttention } = await import('../attention/attention.js');
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'symphony-bridge-attention-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const dir = path.join(root, 'attention');
+  let now = new Date('2026-12-05T12:00:00Z');
+  const loopTask: BridgeTask = { key: 'mdedit#loop:weekly', lastMessage: '', state: {
+    loop_id: 'weekly', session_id: 's1', attempt: 1, status: 'completed', issue_number: null, issue_title: 'Scheduled loop: weekly',
+    issue_identifier: 'x', issue_url: '', updated_at: '2026-12-05T11:00:00Z', finished_at: '2026-12-05T11:00:00Z',
+  } as RunState };
+  const sent: string[] = [], reactions: number[] = [], resumed: string[] = [];
+  const enqueued: Array<{ text: string; reply_to_text?: string }> = [];
+  const state: BridgeState = { offset: 0, seen: {}, messages: {}, pending: {} };
+  const bridge = new TelegramBridge({
+    updates: async () => [], send: async (text) => { sent.push(text); return 700 + sent.length; }, react: async (id) => { reactions.push(id); },
+  }, {
+    tasks: async () => [loopTask], comment: async () => 1, resume: async (entry) => { resumed.push(entry.key); return true; },
+  }, state, { chatId: 123, userId: 456 }, async () => {}, 'telegram', { now: () => now }, {
+    inbox: path.join(root, 'inbox'), enqueue: async (message) => { enqueued.push(message); return true; },
+    stop: async () => false, reset: async () => {}, describe: () => 'idle',
+  }, dir);
+  const message = (update: number, text: string, replyId?: number): TelegramUpdate => ({ update_id: update, message: {
+    message_id: update * 10, chat: { id: 123, type: 'private' }, from: { id: 456 }, text, ...(replyId ? { reply_to_message: { message_id: replyId } } : {}),
+  } });
+  const attentionSent = () => sent.filter((text) => /^(Needs your attention|Still open)/.test(text));
+  const messageFor = (summary: string) => {
+    const index = sent.map((text) => text.includes(summary)).lastIndexOf(true);
+    return 701 + index;
+  };
+
+  await raiseAttention(dir, { kind: 'connection', topic: 'posthog', summary: 'PostHog is not connected', action: 'Authorize it', source: { type: 'loop', repo_id: 'mdedit', ref: 'weekly' } });
+  await raiseAttention(dir, { kind: 'failure', key: 'failure:loop:mdedit:weekly', summary: 'Loop weekly stopped', action: 'Fix it', source: { type: 'loop', repo_id: 'mdedit', ref: 'weekly', task_key: 'mdedit#loop:weekly' } });
+  await bridge.notify();
+  assert.equal(attentionSent().length, 2);
+  assert.match(attentionSent()[0]!, /^Needs your attention · Connection\nPostHog is not connected\nFrom: mdedit weekly/);
+  await bridge.notify();
+  assert.equal(attentionSent().length, 2, 'an open item is not repeated within a day');
+  // Raising the same problem again (another task, same connection) sends nothing new.
+  await raiseAttention(dir, { kind: 'connection', topic: 'posthog', summary: 'PostHog is not connected', action: 'Authorize it', source: { type: 'task', repo_id: 'ratelens', ref: 'ratelens#3' } });
+  await bridge.notify();
+  assert.equal(attentionSent().length, 2);
+
+  now = new Date('2026-12-06T12:30:00Z');
+  await bridge.notify();
+  assert.equal(attentionSent().length, 4);
+  assert.match(attentionSent()[2]!, /^Still open · Connection \(seen 2×\)/);
+
+  await bridge.receive(message(1, 'done', messageFor('PostHog is not connected')));
+  assert.deepEqual(reactions, [10]);
+  assert.deepEqual((await listAttention(dir)).map((item) => item.key), ['failure:loop:mdedit:weekly']);
+
+  await bridge.receive(message(2, 'retry', messageFor('Loop weekly stopped')));
+  assert.deepEqual(resumed, ['mdedit#loop:weekly']);
+  assert.deepEqual(await listAttention(dir), []);
+  assert.equal(enqueued.length, 0);
+
+  await raiseAttention(dir, { kind: 'deadline', topic: 'clerk-queue', summary: 'Seven accounts expire Saturday', action: 'Review the queue', source: { type: 'loop', repo_id: 'mdedit', ref: 'weekly' } });
+  await bridge.notify();
+  await bridge.receive(message(3, 'which accounts?', messageFor('Seven accounts expire Saturday')));
+  assert.equal(enqueued.length, 1);
+  assert.equal(enqueued[0]!.text, 'which accounts?');
+  assert.match(enqueued[0]!.reply_to_text!, /Seven accounts expire Saturday[\s\S]*What to do: Review the queue/);
+
+  const before = attentionSent().length;
+  await bridge.receive(message(4, '/attention'));
+  assert.equal(attentionSent().length, before + 1, '/attention resends what is open');
+  await bridge.receive(message(5, 'done', messageFor('Seven accounts expire Saturday')));
+  await bridge.receive(message(6, '/attention'));
+  assert.equal(sent.at(-1), 'Nothing needs your attention right now.');
+});

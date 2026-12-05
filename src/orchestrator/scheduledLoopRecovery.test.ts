@@ -135,3 +135,31 @@ test('live loop workers are accounted for even when no new dispatch capacity is 
  assert.equal(second.getRunningCount(),1,'The existing worker must consume capacity, never launch a duplicate');
  assert.equal((await fs.readFile(path.join(f.workspace,'marker'),'utf8')).trim(),'started');
 });
+
+test('loop attention blocks become items, an exhausted loop raises one, and a later success closes it',async t=>{
+ const {listAttention,readAttention}=await import('../attention/attention.js');
+ const {requestLoopResume}=await import('../loops/state.js');
+ const flag=path.join(os.tmpdir(),`symphony-attention-ok-${process.pid}-${Date.now()}`);
+ t.after(()=>fs.rm(flag,{force:true}));
+ const command=`test -f ${JSON.stringify(flag)} || exit 17; printf 'Checked what I could.\\n\\nSYMPHONY_ATTENTION\\nkind: connection\\ntopic: posthog\\nsummary: PostHog is not connected\\naction: Authorize the PostHog connector\\nEND_SYMPHONY_ATTENTION\\n' > "$SYMPHONY_LAST_MESSAGE_PATH"`;
+ const f=await fixture(t,command);
+ const attentionDir=path.join(path.dirname(f.workflow),'.symphony','attention');
+ const agent=new Orchestrator({workflowPath:f.workflow,repoId:'default',attentionDir});
+ t.after(()=>agent.shutdown('test'));
+
+ await agent.tickOnce();await idle(agent);await agent.tickOnce();await idle(agent);
+ const failed=await readLoopState(f.config,'quality');assert.equal(failed?.status,'failed');
+ const stuck=await readAttention(attentionDir,'failure:loop:default:quality');
+ assert.equal(stuck?.status,'open');assert.equal(stuck?.kind,'failure');
+ assert.equal(stuck?.source.task_key,'default#loop:quality');
+ assert.match(stuck!.summary,/quality stopped after 2 failed attempts/);
+ assert.match(await fs.readFile(failed!.prompt_path!,'utf8'),/SYMPHONY_ATTENTION\nkind: <connection/,'every loop prompt explains the protocol');
+
+ await fs.writeFile(flag,'');
+ assert.equal(await requestLoopResume(f.config,'quality',failed!.session_id),true);
+ await agent.tickOnce();await idle(agent);
+ assert.equal((await readLoopState(f.config,'quality'))?.status,'completed');
+ assert.equal((await readAttention(attentionDir,'failure:loop:default:quality'))?.status,'resolved','success closes the stuck-loop item');
+ const open=await listAttention(attentionDir);
+ assert.deepEqual(open.map(item=>[item.key,item.summary,item.source.ref]),[['connection:posthog','PostHog is not connected','quality']]);
+});

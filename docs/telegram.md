@@ -88,6 +88,34 @@ Configure it in `symphony.config.yml` under `chief_of_staff` (see `symphony.conf
 runs as jobs or issue runs with each repo's own `WORKFLOW.md` command. It needs a signed-in Claude Code on the host; for launchd, `claude setup-token` with
 `CLAUDE_CODE_OAUTH_TOKEN` in the service environment is the most reliable.
 
+## Needs your attention
+
+Some things only you can fix: a missing or expired connection, a tool that isn't installed, a command that needs
+sudo, a deadline, or a Symphony run that is stuck. Each becomes an attention item, delivered on Telegram:
+
+```text
+Needs your attention · Connection
+PostHog isn't connected, so browser errors weren't checked
+From: mdedit weekly-observability
+
+What to do: Authorize the PostHog connector in claude.ai → Settings → Connectors.
+
+Reply "done" when it's handled, or reply with a question.
+```
+
+- **Agents raise them without stopping.** Every issue, loop and job prompt includes the protocol: when something
+  outside the task needs you, the agent does what it can and ends with a `SYMPHONY_ATTENTION` block (`kind`,
+  `topic`, `summary`, `action`, optional `deadline`). `SYMPHONY_PAUSE` remains the way to stop and ask a question.
+- **Symphony raises them itself** when a repository's `WORKFLOW.md` fails to load three ticks in a row, or a
+  scheduled loop or job uses up its retries. These close on their own when the problem clears.
+- **One message per problem.** Connection and permission items are keyed by topic across all repositories, so ten
+  tasks missing the same connection send one message. An open item is sent again once a day.
+- **Replies:** `done` closes the item, `retry` reruns the loop or job that raised it, and anything else goes to
+  the chief of staff with the item quoted. `/attention` resends everything still open.
+- Items are files under `.symphony/attention/` next to `symphony.config.yml`. From a shell:
+  `symphony attention list`, `symphony attention resolve <id>`, and
+  `symphony attention raise --kind <kind> --topic <name> --summary "..." --action "..."`.
+
 ## Background jobs
 
 A job is one-off agent work in a fresh checkout of a repository, without a GitHub issue: reproduce a bug, test

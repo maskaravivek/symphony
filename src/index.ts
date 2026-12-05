@@ -1,3 +1,4 @@
+import { attentionDirFor } from './attention/attention.js';
 import { Command } from 'commander';
 import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
@@ -23,6 +24,7 @@ import { labelsForWorkflow, routingProblems } from './doctor/labels.js';
 import { runTelegramBridge, type TelegramBridgeOptions } from './telegram/runBridge.js';
 import { pairTelegram } from './telegram/pair.js';
 import { registerChiefOfStaffCommands } from './jobs/cli.js';
+import { registerAttentionCommands } from './attention/cli.js';
 import { writeOrchestratorHeartbeat } from './status/heartbeat.js';
 import type { OrchestratorHeartbeat } from './status/dashboardTypes.js';
 
@@ -307,7 +309,7 @@ async function main(): Promise<void> {
       await configurePersistentLogging(path.join(path.dirname(controlPath), '.symphony', 'logs'), 30);
       const orchestrator = options.config
         ? new MultiRepoOrchestrator({ configPath: controlPath })
-        : new Orchestrator({ workflowPath: controlPath });
+        : new Orchestrator({ workflowPath: controlPath, attentionDir: attentionDirFor(controlPath) });
 
       const heartbeat = await createOrchestratorHeartbeat(orchestrator, controlPath, options.config ? 'config' : 'workflow');
       await heartbeat.write();
@@ -621,6 +623,7 @@ async function main(): Promise<void> {
     .action(pairTelegram);
 
   registerChiefOfStaffCommands(program);
+  registerAttentionCommands(program);
 
   await program.parseAsync(process.argv);
 }

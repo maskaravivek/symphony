@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import { promisify } from 'node:util';
 
 import type { IssueComment } from '../github/githubClient.js';
+import { ATTENTION_PROTOCOL } from '../attention/attention.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -88,7 +89,7 @@ export async function buildRunContext(options: {
     pullRequestReviewComments.length === 0
       ? ''
       : `\n\nNew PR review comments:\n${pullRequestReviewCommentsText}`;
-  const text = `\n\n---\n\n## Symphony Run Context\n\nCurrent branch:\n${branch || '(unknown)'}\n\nGit status --short:\n${status || '(clean)'}\n\nRecent commits:\n${recentCommits || '(none)'}\n\nNew issue/PR conversation comments:\n${commentsText}${prReviewText}\n\nPrevious final Codex message:\n${lastMessage || '(none)'}\n\nImage context:\nInspect relevant images linked in the issue and comments. Telegram and TaskDrop image links point to the shared Cloudflare attachment service. Download relevant images outside the project checkout and inspect them with your image tool. If access still fails, report the missing context rather than guessing its contents.\n\nDecision safety rule:\nIf implementation requires a product, architecture, security, data-loss, cost, or irreversible decision not specified in the issue or comments, stop and end your response with this exact block instead of guessing:\n\nSYMPHONY_PAUSE\nreason: <short reason>\nquestion: <specific question for the user>\noptions:\n- <option 1>\n- <option 2>\nEND_SYMPHONY_PAUSE\n`;
+  const text = `\n\n---\n\n## Symphony Run Context\n\nCurrent branch:\n${branch || '(unknown)'}\n\nGit status --short:\n${status || '(clean)'}\n\nRecent commits:\n${recentCommits || '(none)'}\n\nNew issue/PR conversation comments:\n${commentsText}${prReviewText}\n\nPrevious final Codex message:\n${lastMessage || '(none)'}\n\nImage context:\nInspect relevant images linked in the issue and comments. Telegram and TaskDrop image links point to the shared Cloudflare attachment service. Download relevant images outside the project checkout and inspect them with your image tool. If access still fails, report the missing context rather than guessing its contents.\n\nDecision safety rule:\nIf implementation requires a product, architecture, security, data-loss, cost, or irreversible decision not specified in the issue or comments, stop and end your response with this exact block instead of guessing:\n\nSYMPHONY_PAUSE\nreason: <short reason>\nquestion: <specific question for the user>\noptions:\n- <option 1>\n- <option 2>\nEND_SYMPHONY_PAUSE\n\n${ATTENTION_PROTOCOL}\n`;
 
   return { text, lastSeenCommentId, lastSeenPullRequestReviewCommentId };
 }

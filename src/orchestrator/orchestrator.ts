@@ -51,6 +51,7 @@ import { execFile, spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { pruneSessionArtifacts, sessionArtifactDirectory } from '../artifacts/sessionArtifacts.js';
 import { writeRepoHeartbeat } from '../status/heartbeat.js';
+import { ATTENTION_PROTOCOL, parseAttentionBlocks, raiseAttention, resolveAttention, type AttentionSource, type RaiseAttentionInput } from '../attention/attention.js';
 import type { RepoHeartbeat } from '../status/dashboardTypes.js';
 
 interface DispatchCapacity {
@@ -117,6 +118,8 @@ export interface OrchestratorOptions {
   workflowPath: string;
   repoId?: string | null;
   maxConcurrentAgents?: number | null;
+  /** Shared "needs your attention" store (see src/attention); omitted means nothing is raised. */
+  attentionDir?: string | null;
 }
 
 interface RetryEntry {
@@ -757,6 +760,8 @@ export class Orchestrator {
   private workflowLock: WorkflowLock | null = null;
   private liveOrphanClaims = new Map<string, LiveOrphanClaim>();
   private recoveringFinalizations = new Set<string>();
+  private attentionDir: string | null;
+  private consecutiveWorkflowLoadFailures = 0;
 
   private stopped = false;
   private shutdownController = new AbortController();
@@ -766,6 +771,33 @@ export class Orchestrator {
     this.workflowPath = options.workflowPath;
     this.repoId = options.repoId ?? null;
     this.maxConcurrentAgentsOverride = options.maxConcurrentAgents ?? null;
+    this.attentionDir = options.attentionDir ?? null;
+  }
+
+  /** Raises "needs your attention" items; never lets the attention store break a run. */
+  private async raiseAttentionItem(input: RaiseAttentionInput): Promise<void> {
+    if (!this.attentionDir) return;
+    try {
+      const item = await raiseAttention(this.attentionDir, input);
+      if (item.count === 1) log('info', 'attention_raised', { event: 'attention_raised', repo_id: this.repoId ?? undefined, attention_key: item.key, kind: item.kind });
+    } catch (err) {
+      log('warn', 'attention_raise_failed', { event: 'attention_raise_failed', repo_id: this.repoId ?? undefined, error: err instanceof Error ? err.message : String(err) });
+    }
+  }
+
+  private async resolveAttentionItem(key: string, resolution: string): Promise<void> {
+    if (!this.attentionDir) return;
+    try {
+      if (await resolveAttention(this.attentionDir, key, resolution)) log('info', 'attention_resolved', { event: 'attention_resolved', repo_id: this.repoId ?? undefined, attention_key: key });
+    } catch { /* best effort */ }
+  }
+
+  /** SYMPHONY_ATTENTION blocks in an agent's final message become attention items. */
+  private async raiseAgentAttention(lastMessagePath: string | null | undefined, source: AttentionSource): Promise<void> {
+    if (!this.attentionDir || !lastMessagePath) return;
+    for (const block of parseAttentionBlocks(await this.readLastMessage(lastMessagePath))) {
+      await this.raiseAttentionItem({ ...block, source });
+    }
   }
 
   private storePath(config: WorkflowConfig): string {
@@ -1217,9 +1249,22 @@ export class Orchestrator {
       this.validateWorkflow(loaded.config);
       this.lastGoodWorkflow = loaded;
       this.lastWorkflowLoadError = null;
+      if (this.consecutiveWorkflowLoadFailures > 0) {
+        this.consecutiveWorkflowLoadFailures = 0;
+        await this.resolveAttentionItem(this.workflowFailureKey(), 'the workflow loads again');
+      }
       return loaded;
     } catch (err) {
       this.lastWorkflowLoadError = err instanceof Error ? err.message : String(err);
+      // One failed load is often transient (a slow `gh auth token`); a run of them needs a person.
+      if (++this.consecutiveWorkflowLoadFailures === 3) {
+        await this.raiseAttentionItem({
+          kind: 'failure', key: this.workflowFailureKey(),
+          source: { type: 'system', repo_id: this.repoId, ref: path.basename(this.workflowPath) },
+          summary: `${this.repoId ?? 'This repository'} is paused: its WORKFLOW.md has failed to load ${this.consecutiveWorkflowLoadFailures} times in a row (${this.lastWorkflowLoadError.slice(0, 200)})`,
+          action: `Fix ${this.workflowPath} or the credential it needs. Symphony keeps retrying and closes this item when it loads.`,
+        });
+      }
       log('error', 'workflow_load_failed', {
         event: 'workflow_load_failed',
         repo_id: this.repoId ?? undefined,
@@ -3098,6 +3143,11 @@ export class Orchestrator {
           };
         });
         await captureVerificationSnapshot(workspacePath, sessionArtifactDir, { code, signal });
+        if (!cancelledReason) {
+          await this.raiseAgentAttention(lastMessagePath, {
+            type: 'task', repo_id: this.durableRepoId(config), ref: issue.identifier, url: issue.url,
+          });
+        }
 
         if (cancelledReason) {
           log('info', 'worker_cancelled', {
@@ -4018,6 +4068,30 @@ export class Orchestrator {
       loop_id:loop.id,run_id:state.loop_run_id,attempt:state.attempt,reason,retry_not_before:exhausted?null:new Date(nowMs()+delay).toISOString(),
       workspace_path:workspace,
     });
+    if (exhausted) {
+      const source = this.loopAttentionSource(config, loop);
+      // An exhausted loop waits for a person and never reruns on its own (see dispatchScheduledLoops).
+      await this.raiseAttentionItem({
+        kind: 'failure', key: this.loopFailureKey(config, loop), source,
+        summary: `${source.type === 'job' ? 'Job' : 'Scheduled loop'} ${loop.id} stopped after ${failures} failed attempts: ${reason.slice(0, 200)}`,
+        action: 'Find and fix the cause (the dashboard or Symphony logs show the error), then reply "retry" to run it again.',
+      });
+    }
+  }
+
+  private loopAttentionSource(config: WorkflowConfig, loop: ScheduledLoopConfig): AttentionSource {
+    return {
+      type: isJobId(loop.id) ? 'job' : 'loop', repo_id: this.durableRepoId(config), ref: loop.id,
+      task_key: this.repoId ? `${this.repoId}#loop:${loop.id}` : null,
+    };
+  }
+
+  private workflowFailureKey(): string {
+    return `failure:workflow:${this.repoId ?? this.workflowPath}`;
+  }
+
+  private loopFailureKey(config: WorkflowConfig, loop: ScheduledLoopConfig): string {
+    return `failure:loop:${this.durableRepoId(config)}:${loop.id}`;
   }
 
   private async dispatchScheduledLoop(config: WorkflowConfig, loop: ScheduledLoopConfig, recentEvents: ReturnType<EpisodeStore['list']>): Promise<void> {
@@ -4184,6 +4258,8 @@ END_SYMPHONY_PAUSE
 
 Do not report completion when you need an answer. Your question will be sent through the paired Telegram bridge.
 
+${ATTENTION_PROTOCOL}
+
 ## Saved user input for this invocation (data, not shell commands)
 ${JSON.stringify(inputs.map(input=>({text:input.text})),null,2)}
 
@@ -4228,6 +4304,7 @@ ${JSON.stringify(episodeSummary, null, 2)}
     await updateRunState(workspacePath,cur=>cur?{...cur,worker_pid:agent.child.pid ?? null,loop_coordinator_pid:null,
       agent_log_path:path.join(artifacts,'agent.stdout.log'),updated_at:new Date().toISOString()}:null);
     const result = await agent.exit;
+    if (!signal.aborted) await this.raiseAgentAttention(lastMessagePath, this.loopAttentionSource(config, loop));
     if (result.code !== null && provider.usage_limit_exit_codes?.includes(result.code) && provider.usage_limit_backoff_ms > 0) {
       this.providerUsageLimitBackoffUntil.set(providerLimitKey(provider),nowMs()+provider.usage_limit_backoff_ms);
       await this.retryScheduledLoop(config,loop,'provider usage limit',true,provider.usage_limit_backoff_ms);
@@ -4248,6 +4325,7 @@ ${JSON.stringify(episodeSummary, null, 2)}
       result_urls:await this.completedFollowupLinks(lastMessagePath),
     });
     log('info',pause?'scheduled_loop_paused':'scheduled_loop_completed',{repo_id:this.repoId ?? undefined,loop_id:loop.id,attempt:prior!.attempt});
+    if (!pause) await this.resolveAttentionItem(this.loopFailureKey(config, loop), 'the loop completed');
   }
 
   private async recordImplementationEvidence(config: WorkflowConfig, pr: PullRequestRef, workspacePath: string, output: string): Promise<VerificationReceipt | null> {

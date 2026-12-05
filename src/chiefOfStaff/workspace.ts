@@ -90,6 +90,11 @@ they want.
    See jobs with \`symphony job list\`, details with \`symphony job show <id>\`, stop one with \`symphony job cancel <id>\`.
 5. **Requeue or nudge a task**: change labels with \`gh issue edit\` (e.g. remove \`needs-info\`/\`symphony-failed\`,
    add \`ready-for-agent\`) or comment on the issue.
+6. **Things waiting on the user** (missing connections, sudo/permissions, deadlines, stuck runs) are "attention
+   items" that Symphony sends on Telegram. A message replying to one reaches you with the item quoted: help with
+   it, and once it's handled close it with \`symphony attention resolve <id>\`. See what's open with
+   \`symphony attention list\`. If you hit something only the user can fix and you can't ask right now, raise one:
+   \`symphony attention raise --kind connection --topic posthog --summary "..." --action "..."\`.
 
 If a message is unclear, make your best guess for cheap, reversible actions; ask for anything else.
 
@@ -122,7 +127,7 @@ closed. Keep it short.
 ## Symphony reference
 
 - CLI: \`symphony status ${configFlag}\`, \`symphony history <repo#issue> ${configFlag}\`, \`symphony open <repo#issue> ${configFlag}\`,
-  \`symphony job start|list|show|cancel\`, \`symphony telegram-send\`. Run \`symphony --help\` for more.
+  \`symphony job start|list|show|cancel\`, \`symphony attention list|resolve|raise\`, \`symphony telegram-send\`. Run \`symphony --help\` for more.
 - Issue lifecycle labels: \`requires-grooming\` (being groomed), \`ready-for-agent\` (queued), \`agent-running\`,
   \`needs-info\` (agent asked a question), \`ready-for-human\` (handed off for review/decision), \`symphony-failed\`,
   \`blocked\`, \`interactive\`, \`wontfix\`. Priority labels are \`priority:p0\` to \`priority:p3\`.

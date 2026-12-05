@@ -8,6 +8,11 @@ import { messageImage, MAX_IMAGE_BYTES, TelegramMediaError, type TelegramImage, 
 import { MAX_DOWNLOAD_BYTES, type TelegramApi, type TelegramUpdate } from './api.js';
 import type { ChiefOfStaffMessage } from '../chiefOfStaff/runner.js';
 import { isJobId } from '../jobs/jobs.js';
+import { formatAttentionMessage, listAttention, markAttentionNotified, readAttention, resolveAttention, type AttentionItem } from '../attention/attention.js';
+
+const ATTENTION_TARGET_PREFIX = '$attention:';
+/** An open item is sent again once a day until it is handled. */
+export const ATTENTION_REMINDER_MS = 24 * 60 * 60 * 1000;
 
 export interface BridgeTask {
   key: string;
@@ -141,6 +146,8 @@ export class TelegramBridge {
     private namespace = 'telegram',
     private notifications: NotificationOptions = {},
     private chiefOfStaff?: ChiefOfStaffRoute,
+    /** Shared "needs your attention" store (see src/attention). */
+    private attentionDir?: string,
   ) {
     if (!Number.isInteger(notifications.hour ?? 9) || (notifications.hour ?? 9) < 0 || (notifications.hour ?? 9) > 23) throw new Error('Daily brief hour must be between 0 and 23');
     localSchedule(new Date(), notifications.timeZone); // Validate configuration before the polling loop starts.
@@ -233,6 +240,58 @@ export class TelegramBridge {
     }
     await this.persist();
     await this.flushPending();
+    await this.notifyAttention();
+  }
+
+  /** Sends new attention items, and a daily reminder for each one still open. */
+  private async notifyAttention(): Promise<void> {
+    if (!this.attentionDir) return;
+    const now = this.notifications.now?.() ?? new Date();
+    for (const item of await listAttention(this.attentionDir)) {
+      const reminder = item.notified_at !== null;
+      if (reminder && now.getTime() - Date.parse(item.notified_at!) < ATTENTION_REMINDER_MS) continue;
+      await this.sendAttention(item, reminder);
+      await markAttentionNotified(this.attentionDir, item.id, now);
+    }
+  }
+
+  private async sendAttention(item: AttentionItem, reminder: boolean): Promise<void> {
+    const id = await this.api.send(formatAttentionMessage(item, reminder));
+    this.state.messages[String(id)] = { key: `${ATTENTION_TARGET_PREFIX}${item.id}`, session: null, question: false };
+    await this.persist();
+  }
+
+  /** "done" closes the item, "retry" reruns what raised it, anything else goes to the chief of staff with the item as context. */
+  private async attentionReply(target: Target, text: string, updateId: number, images: TelegramImage[], messageId?: number): Promise<Target | undefined> {
+    const item = this.attentionDir ? await readAttention(this.attentionDir, target.key.slice(ATTENTION_TARGET_PREFIX.length)) : null;
+    if (!item) {
+      await this.api.send('That item no longer exists. Use /attention for what is still open.');
+      return;
+    }
+    const acknowledge = async (fallback: string) => {
+      if (messageId !== undefined && this.api.react) await this.api.react(messageId).catch(() => this.api.send(fallback));
+      else await this.api.send(fallback);
+    };
+    if (/^(done|resolved|fixed|handled|closed?|ok(ay)?)\b/i.test(text) && !images.length) {
+      if (item.status === 'open') await resolveAttention(this.attentionDir!, item.id, 'closed by the user on Telegram');
+      await acknowledge('Closed.');
+      return target;
+    }
+    if (/^(retry|resume|rerun|run (it )?again)\b/i.test(text) && !images.length) {
+      const task = item.source.task_key ? (await this.backend.tasks()).find(entry => entry.key === item.source.task_key) : undefined;
+      if (!task) {
+        await this.api.send(item.source.task_key ? 'I could not find that run any more. Use /status to see current tasks.' : 'There is nothing to rerun for this item. Reply "done" once you have handled it.');
+        return target;
+      }
+      if (await this.backend.resume(task)) {
+        await resolveAttention(this.attentionDir!, item.id, 'rerun requested by the user on Telegram');
+        await acknowledge('Queued to run again.');
+      } else await this.api.send('It could not be restarted. Check that it is still enabled, then try again.');
+      return target;
+    }
+    if (this.chiefOfStaff) return this.toChiefOfStaff(text, formatAttentionMessage(item), updateId, messageId, images);
+    await this.api.send('Reply "done" to close this item, or "retry" if it can run again.');
+    return target;
   }
 
   private async flushPending(): Promise<void> {
@@ -448,7 +507,7 @@ export class TelegramBridge {
     }
     const tasks = await this.backend.tasks();
     if (/^\/(start|help)(?:@\w+)?$/.test(text)) {
-      await this.api.send(`Symphony is connected. Use /repos to list repositories, /new <repo> <task> to capture an idea for grooming, /intakes to recover uncertain captures, /status or /questions. Reply to a task message to save instructions on GitHub and resume eligible tasks. You can attach photos or image files with /new in the caption, or reply with images to a task message. Running tasks consume follow-ups in a later run.${this.chiefOfStaff
+      await this.api.send(`Symphony is connected. Use /repos to list repositories, /new <repo> <task> to capture an idea for grooming, /intakes to recover uncertain captures, /status or /questions, and /attention for anything waiting on you (missing connections, permissions, deadlines, stuck runs). Reply to a task message to save instructions on GitHub and resume eligible tasks. You can attach photos or image files with /new in the caption, or reply with images to a task message. Running tasks consume follow-ups in a later run.${this.chiefOfStaff
         ? '\n\nAnything else you send goes to your chief of staff, who can answer questions, create issues, start background jobs and do hands-on work. /cos shows its status, /stop ends its current turn, /cos reset starts a new conversation.' : ''}`);
       return;
     }
@@ -463,6 +522,14 @@ export class TelegramBridge {
       await this.api.send(captures.slice(-10).map(record => record.issue
         ? `${record.repoId}#${record.issue.number}: ${record.issue.url}`
         : `${record.repoId}: creation unconfirmed. Check GitHub before submitting again.`).join('\n') || 'No Telegram captures recorded.');
+      return;
+    }
+    if (/^\/attention(?:@\w+)?$/.test(text)) {
+      const open = this.attentionDir ? await listAttention(this.attentionDir) : [];
+      for (const item of open) await this.sendAttention(item, true);
+      const questions = tasks.filter(task => requiredAction(task)?.question).length;
+      if (!open.length) await this.api.send(`Nothing needs your attention right now.${questions ? ` ${questions} task question${questions === 1 ? ' is' : 's are'} waiting: /questions.` : ''}`);
+      else if (questions) await this.api.send(`Also ${questions} task question${questions === 1 ? '' : 's'} waiting: /questions.`);
       return;
     }
     if (/^\/status(?:@\w+)?$/.test(text)) {
@@ -493,6 +560,7 @@ export class TelegramBridge {
   private async handleReply(text: string, replyId: number | undefined, updateId: number, images: TelegramImage[] = [], messageId?: number): Promise<Target | undefined> {
     const tasks = await this.backend.tasks();
     const target = replyId === undefined ? undefined : this.state.messages[String(replyId)];
+    if (target?.key.startsWith(ATTENTION_TARGET_PREFIX)) return this.attentionReply(target, text, updateId, images, messageId);
     if (this.chiefOfStaff && (!target || target.key === CHIEF_OF_STAFF_KEY)) {
       return this.toChiefOfStaff(text, undefined, updateId, messageId, images);
     }

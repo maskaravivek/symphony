@@ -1,3 +1,4 @@
+import { attentionDirFor } from '../attention/attention.js';
 import { loadServerConfigFromFile } from '../server/loadServerConfig.js';
 import type { ServerConfig, ServerRepoConfig } from '../server/types.js';
 import { log } from '../utils/log.js';
@@ -116,6 +117,7 @@ export class MultiRepoOrchestrator {
           workflowPath: repo.workflow,
           repoId: repo.id,
           maxConcurrentAgents: repo.max_concurrent_agents,
+          attentionDir: attentionDirFor(this.configPath),
         }),
       });
     }

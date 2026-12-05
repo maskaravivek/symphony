@@ -1,3 +1,4 @@
+import { attentionDirFor } from '../attention/attention.js';
 import { scanLoopStates, recordLoopInput, requestLoopResume } from '../loops/state.js';
 import { EpisodeStore } from '../episodes/episodeStore.js';
 import type { ActivityBatch, Activity } from './notifications.js';
@@ -281,7 +282,8 @@ export async function runTelegramBridge(options: TelegramBridgeOptions): Promise
     }
     const cos = chiefOfStaff;
     bridge = new TelegramBridge(api, backend, state, { chatId, userId }, () => saveBridgeState(statePath, state), identity, {hour:Number(options.briefHour ?? 9),timeZone},
-      cos ? { inbox: inboxDirectory(cosConfig.workspace), enqueue: (message) => cos.enqueue(message), stop: () => cos.stop(), reset: () => cos.reset(), describe: () => cos.describe() } : undefined);
+      cos ? { inbox: inboxDirectory(cosConfig.workspace), enqueue: (message) => cos.enqueue(message), stop: () => cos.stop(), reset: () => cos.reset(), describe: () => cos.describe() } : undefined,
+      attentionDirFor(configPath ?? path.resolve(options.workflow ?? 'WORKFLOW.md')));
     console.log(`Telegram bridge started. Only the configured private chat and user are authorized.${cos ? ' Chief of staff is on.' : ''}`);
     let lastNotify = 0;
     while (!stopped) {
