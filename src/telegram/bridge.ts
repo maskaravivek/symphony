@@ -48,6 +48,8 @@ export interface BridgeBackend {
   closeIssue?(repoId: string, number: number): Promise<boolean>;
   /** Labels an open issue so the orchestrator picks it up. False when it is closed, missing or excluded by its labels. */
   queueIssue?(repoId: string, number: number): Promise<boolean>;
+  /** Asks the orchestrator to run a scheduled loop now, once. Returns a sentence saying what happened. */
+  runLoopNow?(repoId: string, loopId: string): Promise<{ ok: boolean; message: string }>;
   // Recheck GitHub state and labels before changing lifecycle labels.
   resume(task: BridgeTask, options?: { approvePlan?: boolean; handoff?: boolean }): Promise<boolean>;
 }

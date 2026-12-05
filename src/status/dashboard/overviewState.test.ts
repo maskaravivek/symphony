@@ -62,7 +62,7 @@ test('a paused or failed loop run state clears next_due_at, since the orchestrat
 
 test('upcomingLoops lists enabled loops soonest first and drops disabled ones', () => {
   const loop = (overrides: Partial<LoopSummary>): LoopSummary => ({
-    task_key: 'x/loop/a', repo_id: 'x', loop_id: 'a', status: 'completed', enabled: true, interval_ms: 86_400_000,
+    task_key: 'x/loop/a', repo_id: 'x', loop_id: 'a', description: null, run_requested: false, status: 'completed', enabled: true, interval_ms: 86_400_000,
     last_started_at: null, last_finished_at: null, next_due_at: null, last_outcome: null, attempt: null, pause_reason: null, last_error: null,
     workspace_path: '/w/_loops/a', artifacts: { prompt: null, agent_log: null, agent_stderr: null, last_message: null, verification: null, manifest: null },
     ...overrides,

@@ -358,6 +358,7 @@ export function mockActionMessage(entry, action, text) {
     case 'resolve': return 'Reminder dismissed. Nothing was changed on GitHub.';
     case 'queue': return `${ref} is queued for an agent; it starts at the next poll. This reminder is dismissed.`;
     case 'close_issue': return `${ref} is closed on GitHub. Nothing was requeued.`;
+    case 'run_loop': return `${ref} is queued to run now. It starts as soon as an agent is free.`;
     default: return 'Done.';
   }
 }

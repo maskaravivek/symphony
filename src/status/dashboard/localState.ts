@@ -1,3 +1,4 @@
+import { loopDescription, runNowRequested } from '../../loops/runNow.js';
 import type { Dirent } from 'node:fs';
 import { isJobId, withJobLoops } from '../../jobs/jobs.js';
 import fs from 'node:fs/promises';
@@ -404,6 +405,8 @@ function loopSummaryFor(
     task_key: taskKeyForLoop(repoId, loop.id),
     repo_id: repoId,
     loop_id: loop.id,
+    description: isJobId(loop.id) ? null : loopDescription(loop),
+    run_requested: false,
     status,
     enabled: loop.enabled,
     interval_ms: intervalMs,
@@ -687,9 +690,11 @@ export async function loadRepoLocalState(source: DashboardRepoSource, options: L
   }
 
   // Loops: run state when present, otherwise derived from loop episodes (run.json may be cleaned).
-  const loops: LoopSummary[] = config.loops.map((loop) =>
-    loopSummaryFor(repoId, root, loop, loopRuns.get(loop.id) ?? null, loopActivity.get(loop.id) ?? { triggered: null, outcome: null }, now),
-  );
+  const runRequested = new Set((await Promise.all(config.loops.map(async (loop) => (await runNowRequested(config, loop.id)) ? loop.id : null))).filter(Boolean));
+  const loops: LoopSummary[] = config.loops.map((loop) => ({
+    ...loopSummaryFor(repoId, root, loop, loopRuns.get(loop.id) ?? null, loopActivity.get(loop.id) ?? { triggered: null, outcome: null }, now),
+    run_requested: runRequested.has(loop.id),
+  }));
   for (const loop of loops) {
     const state = loopRuns.get(loop.loop_id) ?? null;
     const lifecycle = loopLifecycle(loop);

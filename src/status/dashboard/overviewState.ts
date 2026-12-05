@@ -477,6 +477,13 @@ export function upcomingLoops(loops: LoopSummary[]): LoopSummary[] {
     .sort((a, b) => dueMs(a) - dueMs(b) || a.repo_id.localeCompare(b.repo_id) || a.loop_id.localeCompare(b.loop_id));
 }
 
+/** Loops switched off in the workflow; they never run on their own but can be started by hand. */
+export function disabledLoops(loops: LoopSummary[]): LoopSummary[] {
+  return loops
+    .filter((loop) => !loop.enabled && !isJobId(loop.loop_id))
+    .sort((a, b) => a.repo_id.localeCompare(b.repo_id) || a.loop_id.localeCompare(b.loop_id));
+}
+
 export async function loadOverviewState(sources: DashboardSources, options: ReadModelOptions = {}): Promise<OverviewState> {
   const now = options.now ?? new Date();
   const [locals, heartbeat, storeItems] = await Promise.all([
@@ -536,6 +543,7 @@ export async function loadOverviewState(sources: DashboardSources, options: Read
     upcoming: upcomingTasks(allTasks),
     recent_done: recentDoneTasks(allTasks, now),
     loops: upcomingLoops(locals.flatMap((local) => local.loops)),
+    loops_disabled: disabledLoops(locals.flatMap((local) => local.loops)),
     today: todayStats(sources, now),
   };
 }

@@ -17,7 +17,7 @@ import { HANDLED_CLOSED_MS, HANDLED_REQUEUE_MS, markHandled } from '../status/da
 export const MAX_ACTION_TEXT_CHARS = 8000;
 
 /** The part of the bridge backend the dashboard uses. Tests inject a fake. */
-export type DashboardActionBackend = Pick<BridgeBackend, 'tasks' | 'comment' | 'resume' | 'awaitingHuman' | 'closeIssue' | 'queueIssue'>;
+export type DashboardActionBackend = Pick<BridgeBackend, 'tasks' | 'comment' | 'resume' | 'awaitingHuman' | 'closeIssue' | 'queueIssue' | 'runLoopNow'>;
 
 export class DashboardActionError extends Error {
   constructor(readonly status: 400 | 404 | 409, message: string) {
@@ -137,8 +137,8 @@ export function parseTaskActionRequest(body: unknown): { task_key: string; actio
   if (!isRecord(body)) throw new DashboardActionError(400, 'request body must be a JSON object');
   const { task_key: taskKey, action } = body;
   if (typeof taskKey !== 'string' || !taskKey || taskKey.length > 300) throw new DashboardActionError(400, 'task_key must be a non-empty string');
-  if (action !== 'reply' && action !== 'approve_plan' && action !== 'retry' && action !== 'close_issue') {
-    throw new DashboardActionError(400, 'action must be one of reply, approve_plan, retry, close_issue');
+  if (action !== 'reply' && action !== 'approve_plan' && action !== 'retry' && action !== 'close_issue' && action !== 'run_loop') {
+    throw new DashboardActionError(400, 'action must be one of reply, approve_plan, retry, close_issue, run_loop');
   }
   return { task_key: taskKey, action, text: parseText(body.text, action === 'reply') };
 }
@@ -251,6 +251,16 @@ export function createDashboardActions(options: DashboardActionsOptions): Dashbo
     if (!parsed) throw new DashboardActionError(404, 'Task not found.');
     return exclusive(`task:${parsed.bridgeKey}`, async () => {
       const backend = await options.backend();
+      if (request.action === 'run_loop') {
+        // A loop that has never run has no task yet, so this goes by its id alone.
+        const loopId = /#loop:(.+)$/.exec(parsed.bridgeKey)?.[1];
+        if (!loopId) throw new DashboardActionError(409, 'Only a scheduled loop can be run this way.');
+        if (!backend.runLoopNow) throw new DashboardActionError(409, 'Starting loops is not available here.');
+        const outcome = await backend.runLoopNow(parsed.repoId, loopId);
+        if (!outcome.ok) throw new DashboardActionError(409, outcome.message);
+        options.onChange?.(parsed.repoId);
+        return { ok: true, resumed: true, message: outcome.message };
+      }
       const task = await findTask(backend, parsed.bridgeKey);
       if (!task) throw new DashboardActionError(404, 'Task not found.');
       if (request.action === 'close_issue') {

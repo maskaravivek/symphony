@@ -167,7 +167,14 @@ export function createInboxPage(ctx) {
     if (selection == null || selection === 'home') {
       releaseEvidence();
       ctx.setTitle(inbox.you.length ? `(${inbox.you.length}) Inbox` : 'Inbox');
-      return renderHome({ ov, inbox, repo: repo(), lastVisit: baseline, waiting: waitingByRepo(ov, { handled }), hrefFor });
+      return renderHome({
+        ov, inbox, repo: repo(), lastVisit: baseline, waiting: waitingByRepo(ov, { handled }), hrefFor,
+        loopResult: (taskKey) => results.get(`loop:${taskKey}`) ?? null,
+        onRunLoop: (l) => runAction({ id: `loop:${l.task_key}`, ref: l.loop_id, task: { task_key: l.task_key } }, {
+          action: 'run_loop',
+          confirm: `Run ${l.loop_id} in ${l.repo_id} now? It starts an agent as soon as one is free.`,
+        }),
+      });
     }
     let entry = inbox.entries.find((e) => e.id === selection) ?? null;
     let result = null;

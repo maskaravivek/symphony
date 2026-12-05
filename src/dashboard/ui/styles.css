@@ -767,3 +767,17 @@ kbd { display: inline-block; min-width: 1.5em; padding: 0 4px; border: 1px solid
   *, *::before, *::after { scroll-behavior: auto !important; transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }
 }
 
+
+/* Scheduled loops: what each does, and a way to start one by hand. */
+.loop-desc { display: block; margin-top: 2px; color: var(--ink-soft); font-size: 13px; font-weight: 400; line-height: 1.45; max-width: 60ch; }
+.loop-run { text-align: right; white-space: nowrap; }
+.btn.compact { min-height: 32px; padding: 0 12px; font-size: 13px; }
+.loop-queued { color: var(--good-ink); font-size: 13px; font-weight: 600; }
+.loop-error { display: block; margin-top: 4px; color: var(--bad-ink); font-size: 12.5px; white-space: normal; }
+.loops-off { margin-top: 12px; }
+.loops-off > summary { cursor: pointer; color: var(--ink-soft); font-weight: 600; padding: 6px 0; }
+.loops-off-note { margin: 2px 0 8px; }
+@media (max-width: 720px) {
+  .ht.stackable td.loop-run { display: block; margin: 8px 0 0; text-align: left; }
+  .btn.compact { min-height: 44px; }
+}

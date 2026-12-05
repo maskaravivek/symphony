@@ -23,6 +23,7 @@ import { requiredPassingReviews, type VerificationReceipt } from '../merge/merge
 import { LocalValidationRefsChangedError, PullRequestConflictError, syncPullRequestWithBase, validateLocalPullRequest, withPullRequestCheckout } from '../merge/localValidation.js';
 import { resolvePromotedBase } from '../merge/stackPromotion.js';
 import { dueScheduledLoops } from '../loops/scheduledLoops.js';
+import { clearRunNow, runNowRequested } from '../loops/runNow.js';
 import { parseStructuredReviewResult, parseVerificationEvidence, reviewNeedsHuman, type StructuredReviewResult } from '../review/reviewResult.js';
 import { runAgent, assertAgentEligibleCommand } from '../runner/agentRunner.js';
 import { extractCodexThreadId } from '../runner/codexEvents.js';
@@ -4116,12 +4117,14 @@ export class Orchestrator {
 
     const due: ScheduledLoopConfig[] = [];
     for (const loop of config.loops) {
-      if (!loop.enabled || this.runningLoops.has(loop.id) || this.liveOrphanClaims.has(`loop:${loop.id}`)) continue;
+      // A manual "run now" request starts the loop once, whatever its schedule or `enabled` switch.
+      const requested = !isJobId(loop.id) && await runNowRequested(config, loop.id);
+      if ((!loop.enabled && !requested) || this.runningLoops.has(loop.id) || this.liveOrphanClaims.has(`loop:${loop.id}`)) continue;
       const state = await readLoopState(config,loop.id,true);
       if (state && ['paused','failed'].includes(state.status)) continue;
       if (state?.status === 'retry-wait') {
         if (!state.retry_not_before || Date.parse(state.retry_not_before) <= nowMs()) due.push(loop);
-      } else if (dueScheduledLoops([loop],lastTriggeredAt,nowMs()).length) due.push(loop);
+      } else if (requested || dueScheduledLoops([loop],lastTriggeredAt,nowMs()).length) due.push(loop);
     }
     for (const loop of due) {
       if (this.runningLoops.has(loop.id)) continue;
@@ -4138,6 +4141,7 @@ export class Orchestrator {
         const orphaned = [...this.liveOrphanClaims.values()].filter((session) => session.agent_provider_group === limitKey).length;
         if (runningIssues + runningLoops + orphaned >= provider.max_concurrent) continue;
       }
+      await clearRunNow(config, loop.id);
       await this.dispatchScheduledLoop(config, loop, recentEvents);
       if (capacity.remaining !== null) capacity.remaining -= 1;
     }

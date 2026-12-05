@@ -1,3 +1,4 @@
+import { requestLoopRun, runNowMessage } from '../loops/runNow.js';
 import { attentionDirFor } from '../attention/attention.js';
 import { scanLoopStates, recordLoopInput, requestLoopResume } from '../loops/state.js';
 import { EpisodeStore } from '../episodes/episodeStore.js';
@@ -199,6 +200,10 @@ export async function createBridgeBackend(options: { config?: string; workflow?:
         add: ['ready-for-agent', ...entry.config.tracker.required_labels, ...(entry.config.tracker.any_required_labels?.slice(0, 1) ?? [])],
       });
       return true;
+    },
+    async runLoopNow(repoId, loopId) {
+      const result = await requestLoopRun((await loadWorkflowFromFile(intakeEntry(repoId).workflow)).config, loopId);
+      return { ok: result === 'requested' || result === 'already_requested', message: runNowMessage(result, loopId) };
     },
     async awaitingHuman(task) {
       const entry = entryFor(task);

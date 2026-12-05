@@ -314,7 +314,8 @@ export interface InboxQuestion {
 /** Body of `POST /api/actions/task`. */
 export interface TaskActionRequest {
   task_key: TaskKey;
-  action: 'reply' | 'approve_plan' | 'retry' | 'close_issue';
+  /** `run_loop` starts a scheduled loop now, once, whatever its schedule; it takes no text. */
+  action: 'reply' | 'approve_plan' | 'retry' | 'close_issue' | 'run_loop';
   /** Required for `reply`; optional for the others (for `close_issue` it is posted as a closing note). Plain text or markdown, at most 8000 chars. */
   text?: string;
 }
@@ -397,6 +398,8 @@ export interface OverviewState {
   recent_done: TaskSummary[];
   /** Enabled scheduled loops across repos, soonest `next_due_at` first (unknown due time last). */
   loops: LoopSummary[];
+  /** Scheduled loops that are switched off, by repository then id. They can still be run by hand. */
+  loops_disabled: LoopSummary[];
   /** Added by INBOX: what happened today; null when no episode store could be read. */
   today?: TodayStats | null;
 }
@@ -451,6 +454,10 @@ export interface LoopSummary {
   task_key: TaskKey;
   repo_id: string;
   loop_id: string;
+  /** What the loop does, in a line; null for one-off jobs without one. */
+  description: string | null;
+  /** A manual run was requested and has not started yet. */
+  run_requested: boolean;
   status: RunStatus | 'never-run';
   enabled: boolean;
   interval_ms: number | null;

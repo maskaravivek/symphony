@@ -536,6 +536,25 @@ test('GET and HEAD routes are unaffected; other methods get 405 with the right A
   }
 });
 
+test('run_loop starts a scheduled loop by id, even one that never ran, and relays a refusal', async () => {
+  const h = await harness([]);
+  try {
+    const asked: string[] = [];
+    let ok = true;
+    h.backend.runLoopNow = async (repoId, loopId) => { asked.push(`${repoId}#${loopId}`); return { ok, message: ok ? 'queued' : 'waiting for your answer' }; };
+    const started = await post(h.port, '/api/actions/task', { task_key: 'default/loop/nightly', action: 'run_loop' });
+    assert.equal(started.status, 200);
+    assert.deepEqual(started.json(), { ok: true, resumed: true, message: 'queued' });
+    assert.deepEqual(asked, ['default#nightly']);
+    ok = false;
+    const refused = await post(h.port, '/api/actions/task', { task_key: 'default/loop/nightly', action: 'run_loop' });
+    assert.equal(refused.status, 409);
+    assert.equal((await post(h.port, '/api/actions/task', { task_key: 'default/42', action: 'run_loop' })).status, 409);
+  } finally {
+    await h.close();
+  }
+});
+
 test('close_issue closes the task\'s issue without resuming, posts an optional note, and refuses loops and running tasks', async () => {
   const h = await harness([
     task('default#42'),

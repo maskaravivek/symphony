@@ -7,6 +7,7 @@ import { loadWorkflowFromFile } from '../workflow/loadWorkflow.js';
 import type { WorkflowConfig } from '../workflow/types.js';
 import { loopWorkspace, readLoopState } from '../loops/state.js';
 import { cancelJob, createJob, listJobs, readJob } from './jobs.js';
+import { loopDescription, requestLoopRun, runNowMessage } from '../loops/runNow.js';
 import { enqueueOutbox } from '../chiefOfStaff/outbox.js';
 import { runGuardHook } from '../chiefOfStaff/guard.js';
 
@@ -47,6 +48,28 @@ export function registerChiefOfStaffCommands(program: Command): void {
     .option('-c, --config <path>', 'Path to symphony.config.yml (default: $SYMPHONY_CONFIG)')
     .option('-w, --workflow <path>', 'Path to WORKFLOW.md when not using a config (default: $SYMPHONY_WORKFLOW or WORKFLOW.md)')
     .option('-r, --repo <id>', 'Repository id from symphony.config.yml');
+
+  const loop = program.command('loop').description('See and start the scheduled loops defined in each repository\'s WORKFLOW.md');
+  targetOptions(loop.command('list'))
+    .description('List scheduled loops: what each does, how often it runs and whether it is switched on')
+    .action(async (options: TargetOptions) => {
+      for (const target of await targets(options)) {
+        for (const entry of target.config.loops) {
+          const state = await readLoopState(target.config, entry.id);
+          const every = `${Math.round(entry.interval_ms / 3_600_000)}h`;
+          console.log(`${target.id}  ${entry.id}  ${entry.enabled ? 'on' : 'off'}  every ${every}  ${state?.status ?? 'never run'}\n    ${loopDescription(entry)}`);
+        }
+      }
+    });
+  targetOptions(loop.command('run <id>'))
+    .description('Start a scheduled loop now, once, whatever its schedule; a switched-off loop stays off afterwards')
+    .action(async (id: string, options: TargetOptions) => {
+      const all = (await targets(options)).filter((target) => target.config.loops.some((entry) => entry.id === id));
+      if (all.length !== 1) throw new Error(all.length ? `Several repositories have a loop called ${id}; choose one with --repo (${all.map((t) => t.id).join(', ')})` : `There is no scheduled loop called ${id}. See them with: symphony loop list`);
+      const result = await requestLoopRun(all[0]!.config, id);
+      console.log(runNowMessage(result, id));
+      if (result !== 'requested' && result !== 'already_requested') process.exitCode = 1;
+    });
 
   targetOptions(job.command('start'))
     .description('Queue a job; Symphony runs it in a fresh checkout and sends the result to Telegram')

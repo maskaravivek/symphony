@@ -13,9 +13,11 @@ import { entryRow } from './sidebar.js';
  * renderHome({ ov, inbox, repo, lastVisit, waiting, hrefFor, selection })
  * `inbox` is buildInbox()'s result for the current filter; `waiting` the per-repo counts.
  */
-export function renderHome({ ov, inbox, repo, lastVisit, waiting, hrefFor }) {
+export function renderHome({ ov, inbox, repo, lastVisit, waiting, hrefFor, loopResult = () => null, onRunLoop = null }) {
   const repos = (ov.repos ?? []).filter((r) => !repo || r.repo_id === repo);
   const loops = (ov.loops ?? []).filter((l) => !repo || l.repo_id === repo);
+  const loopsOff = (ov.loops_disabled ?? []).filter((l) => !repo || l.repo_id === repo);
+  const loopOpts = { showRepo: !repo, loopResult, onRunLoop };
   const since = sinceLastLooked({
     lastVisit,
     recentDone: (ov.recent_done ?? []).filter((t) => !repo || t.repo_id === repo),
@@ -35,7 +37,21 @@ export function renderHome({ ov, inbox, repo, lastVisit, waiting, hrefFor }) {
       : null,
     ov.today ? homeSection(repo ? 'Today, all repositories' : 'Today', today(ov.today)) : null,
     homeSection('Repositories', repoTable(repos, ov, waiting)),
-    loops.length ? homeSection('Scheduled', loopTable(loops, { showRepo: !repo })) : null,
+    loops.length || loopsOff.length
+      ? homeSection(
+          'Scheduled',
+          loops.length ? loopTable(loops, loopOpts) : null,
+          loopsOff.length
+            ? h(
+                'details.loops-off',
+                { key: 'loops-off' },
+                h('summary', `Switched off (${loopsOff.length})`),
+                h('p.small.muted.loops-off-note', 'These never run on their own. Run now starts one once and leaves it switched off.'),
+                loopTable(loopsOff, { ...loopOpts, off: true }),
+              )
+            : null,
+        )
+      : null,
     homeSection('Limits', limits(ov, repos)),
     h('p.home-more.small.muted', 'More: ', h('a', { href: '#/history' }, 'History'), ' · ', h('a', { href: '#/events' }, 'Events')),
     h(
@@ -102,13 +118,13 @@ function repoTable(repos, ov, waiting) {
   );
 }
 
-function loopTable(loops, { showRepo }) {
+function loopTable(loops, { showRepo, loopResult, onRunLoop, off = false }) {
   return h(
     'div.card.table-card',
     h(
       'table.ht.stackable',
       h('caption.sr-only', 'Scheduled loops'),
-      h('thead', h('tr', h('th', { scope: 'col' }, 'Loop'), showRepo ? h('th', { scope: 'col' }, 'Repository') : null, h('th', { scope: 'col' }, 'Next run'), h('th', { scope: 'col' }, 'Last run'))),
+      h('thead', h('tr', h('th', { scope: 'col' }, 'Loop'), showRepo ? h('th', { scope: 'col' }, 'Repository') : null, h('th', { scope: 'col' }, 'Next run'), h('th', { scope: 'col' }, 'Last run'), onRunLoop ? h('th', { scope: 'col' }, h('span.sr-only', 'Run')) : null)),
       h(
         'tbody',
         loops.map((l) => {
@@ -120,6 +136,10 @@ function loopTable(loops, { showRepo }) {
           else if (s.next === 'due') next = h('span', { title: 'Waits for a free agent slot' }, 'Due now');
           else if (s.next === 'scheduled') next = [s.retrying ? 'Retry ' : null, timeEl(l.next_due_at)];
           else next = h('span.muted', 'No schedule');
+          if (off && s.next !== 'running' && s.next !== 'paused' && s.next !== 'stopped') next = h('span.muted', 'Switched off');
+          const r = loopResult(l.task_key);
+          const queued = l.run_requested || (r?.status === 'done' && Date.now() - r.at < 90_000);
+          const canRun = !queued && s.next !== 'running' && s.next !== 'paused' && s.next !== 'stopped' && r?.status !== 'sending';
           const lastAt = l.last_finished_at ?? l.last_started_at;
           const last = l.last_outcome
             ? [codeLabel(l.last_outcome), ' ', timeEl(lastAt)]
@@ -127,10 +147,19 @@ function loopTable(loops, { showRepo }) {
           return h(
             'tr',
             { key: l.task_key },
-            h('th', { scope: 'row', 'data-label': 'Loop' }, h('a.strong', { href: taskHref(l.task_key) }, l.loop_id), l.interval_ms != null ? h('span.muted.small', ` every ${duration(l.interval_ms)}`) : null),
+            h('th', { scope: 'row', 'data-label': 'Loop' }, h('a.strong', { href: taskHref(l.task_key) }, l.loop_id), l.interval_ms != null ? h('span.muted.small', ` every ${duration(l.interval_ms)}`) : null, l.description ? h('span.loop-desc', l.description) : null),
             showRepo ? h('td', { 'data-label': 'Repository' }, l.repo_id) : null,
             h('td', { 'data-label': 'Next run' }, next),
             h('td', { 'data-label': 'Last run', title: l.last_error ?? null }, last),
+            onRunLoop
+              ? h(
+                  'td.loop-run',
+                  queued
+                    ? h('span.loop-queued', { role: 'status' }, '✓ Queued to run now')
+                    : h('button.btn.compact', { type: 'button', disabled: !canRun || null, 'aria-label': `Run ${l.loop_id} now`, on: { click: () => onRunLoop(l) } }, r?.status === 'sending' ? 'Starting…' : 'Run now'),
+                  r?.status === 'error' ? h('span.loop-error', { role: 'alert' }, r.error?.message ?? 'Could not start it.') : null,
+                )
+              : null,
           );
         }),
       ),

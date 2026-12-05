@@ -425,7 +425,9 @@ function normalizeScheduledLoops(value: unknown): ScheduledLoopConfig[] {
     const prompt = asTrimmedStringOrNull(entry.prompt, `${keyPath}.prompt`);
     if (!prompt) throw new SymphonyConfigError(`${keyPath}.prompt is required`);
     const provider = asTrimmedStringOrNull(entry.provider, `${keyPath}.provider`);
+    const description = asTrimmedStringOrNull(entry.description, `${keyPath}.description`);
     return {
+      ...(description ? { description } : {}),
       id,
       enabled: asBoolean(entry.enabled, `${keyPath}.enabled`) ?? true,
       interval_ms: intervalMs,

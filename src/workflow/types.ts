@@ -126,6 +126,8 @@ export interface ScheduledLoopConfig {
   interval_ms: number;
   prompt: string;
   provider: string | null;
+  /** One line for people: what the loop does. Optional; the dashboard falls back to the prompt's first sentence. */
+  description?: string | null;
 }
 
 export interface AgentProviderConfig {

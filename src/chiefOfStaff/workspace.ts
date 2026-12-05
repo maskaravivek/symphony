@@ -99,6 +99,18 @@ they want.
    similar), add \`ready-for-agent\` plus the repo's required labels; for "groom it" add \`requires-grooming\`. That
    closes the item on its own; "done" just dismisses it.
 
+7. **Scheduled loops** (recurring agent runs such as a weekly QA pass) live in the \`loops:\` list of each
+   repository's WORKFLOW.md: \`id\`, \`description\` (one line saying what it does, shown on the dashboard),
+   \`enabled\`, \`interval_ms\`, \`prompt\` and optional \`provider\`.
+   - See them with \`symphony loop list\`. Start one now, once, with \`symphony loop run <id> --repo <repo>\`;
+     that works for a switched-off loop too and leaves it switched off.
+   - To add, change, switch on or off, or remove a loop, edit that repository's WORKFLOW.md. Symphony reads the
+     file from the repository's main checkout on every poll, so do it as a tracked change: make the edit on a
+     branch, open a pull request, and once it is merged run \`git pull --ff-only\` in the main checkout so the
+     change takes effect. Never leave the edit uncommitted in the main checkout. Write a complete prompt (the
+     loop's agent sees only that) and always include a \`description\`. Reply with the pull request link and say
+     when the loop will first run.
+
 If a message is unclear, make your best guess for cheap, reversible actions; ask for anything else.
 
 ## When the user asks for a release, that is the go-ahead
@@ -146,7 +158,7 @@ closed. Keep it short.
 ## Symphony reference
 
 - CLI: \`symphony status ${configFlag}\`, \`symphony history <repo#issue> ${configFlag}\`, \`symphony open <repo#issue> ${configFlag}\`,
-  \`symphony job start|list|show|cancel\`, \`symphony attention list|resolve|raise\`, \`symphony telegram-send\`. Run \`symphony --help\` for more.
+  \`symphony job start|list|show|cancel\`, \`symphony loop list|run\`, \`symphony attention list|resolve|raise\`, \`symphony telegram-send\`. Run \`symphony --help\` for more.
 - Issue lifecycle labels: \`requires-grooming\` (being groomed), \`ready-for-agent\` (queued), \`agent-running\`,
   \`needs-info\` (agent asked a question), \`ready-for-human\` (handed off for review/decision), \`symphony-failed\`,
   \`blocked\`, \`interactive\`, \`wontfix\`. Priority labels are \`priority:p0\` to \`priority:p3\`.

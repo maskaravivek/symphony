@@ -1887,7 +1887,9 @@
         "last_message": null,
         "verification": null,
         "manifest": null
-      }
+      },
+      "description": "Checks dependency updates and opens one issue for anything worth taking.",
+      "run_requested": false
     },
     {
       "task_key": "mdedit-web/loop/nightly-a11y",
@@ -1911,7 +1913,9 @@
         "last_message": "/Users/vivek/.symphony/workspaces/mdedit-web/_loops/nightly-a11y/.symphony/runs/20261110T130000-1-019a7b90/last_message.md",
         "verification": null,
         "manifest": "/Users/vivek/.symphony/workspaces/mdedit-web/_loops/nightly-a11y/.symphony/runs/20261110T130000-1-019a7b90/manifest.json"
-      }
+      },
+      "description": "Looks for one bounded maintenance problem in the code and files an issue for it.",
+      "run_requested": false
     },
     {
       "task_key": "atlas-api/loop/hourly-sync",
@@ -1935,7 +1939,9 @@
         "last_message": "/Users/vivek/.symphony/workspaces/atlas-api/_loops/hourly-sync/.symphony/runs/20261110T144800-1-019a7c40/last_message.md",
         "verification": null,
         "manifest": "/Users/vivek/.symphony/workspaces/atlas-api/_loops/hourly-sync/.symphony/runs/20261110T144800-1-019a7c40/manifest.json"
-      }
+      },
+      "description": "Checks dependency updates and opens one issue for anything worth taking.",
+      "run_requested": false
     },
     {
       "task_key": "docs-site/loop/daily-freshness",
@@ -1959,7 +1965,9 @@
         "last_message": "/Users/vivek/.symphony/workspaces/docs-site/_loops/daily-freshness/.symphony/runs/20261110T060000-1-019a7900/last_message.md",
         "verification": null,
         "manifest": "/Users/vivek/.symphony/workspaces/docs-site/_loops/daily-freshness/.symphony/runs/20261110T060000-1-019a7900/manifest.json"
-      }
+      },
+      "description": "Looks for one bounded maintenance problem in the code and files an issue for it.",
+      "run_requested": false
     },
     {
       "task_key": "mdedit/loop/weekly-quality",
@@ -1983,7 +1991,9 @@
         "last_message": "/Users/vivek/.symphony/workspaces/mdedit/_loops/weekly-quality/.symphony/runs/20261106T090000-1-019a6a10/last_message.md",
         "verification": null,
         "manifest": "/Users/vivek/.symphony/workspaces/mdedit/_loops/weekly-quality/.symphony/runs/20261106T090000-1-019a6a10/manifest.json"
-      }
+      },
+      "description": "Checks dependency updates and opens one issue for anything worth taking.",
+      "run_requested": false
     },
     {
       "task_key": "docs-site/loop/weekly-link-check",
@@ -2007,7 +2017,9 @@
         "last_message": "/Users/vivek/.symphony/workspaces/docs-site/_loops/weekly-link-check/.symphony/runs/20261110T084000-1-019a79c0/last_message.md",
         "verification": null,
         "manifest": "/Users/vivek/.symphony/workspaces/docs-site/_loops/weekly-link-check/.symphony/runs/20261110T084000-1-019a79c0/manifest.json"
-      }
+      },
+      "description": "Looks for one bounded maintenance problem in the code and files an issue for it.",
+      "run_requested": false
     },
     {
       "task_key": "mdedit/loop/daily-steward",
@@ -2031,7 +2043,9 @@
         "last_message": "/Users/vivek/.symphony/workspaces/mdedit/_loops/daily-steward/.symphony/runs/20261110T100000-1-019a7a01/last_message.md",
         "verification": null,
         "manifest": "/Users/vivek/.symphony/workspaces/mdedit/_loops/daily-steward/.symphony/runs/20261110T100000-1-019a7a01/manifest.json"
-      }
+      },
+      "description": "Checks dependency updates and opens one issue for anything worth taking.",
+      "run_requested": false
     }
   ],
   "today": {
@@ -2040,5 +2054,33 @@
     "completed": 7,
     "failed": 1,
     "paused": 3
-  }
+  },
+  "loops_disabled": [
+    {
+      "task_key": "symphony/loop/weekly-qa",
+      "repo_id": "symphony",
+      "loop_id": "weekly-qa",
+      "status": "never-run",
+      "enabled": false,
+      "interval_ms": 604800000,
+      "last_started_at": null,
+      "last_finished_at": null,
+      "next_due_at": null,
+      "last_outcome": null,
+      "attempt": null,
+      "pause_reason": null,
+      "last_error": null,
+      "workspace_path": "/Users/vivek/.symphony/workspaces/symphony/_loops/weekly-evolve",
+      "artifacts": {
+        "prompt": null,
+        "agent_log": null,
+        "agent_stderr": null,
+        "last_message": null,
+        "verification": null,
+        "manifest": null
+      },
+      "description": "Runs the browser QA checklist against staging and reports regressions.",
+      "run_requested": false
+    }
+  ]
 }
