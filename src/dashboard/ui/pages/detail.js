@@ -173,7 +173,7 @@ function contextBlock(item, headline) {
  * Read-only detail for a running, queued, finished or otherwise known task.
  * `entry` may be null when the task is not in the overview; then `evidence` data is used.
  */
-export function taskDetail({ entry, taskKey, evidence, result, generatedAt }) {
+export function taskDetail({ entry, taskKey, evidence, result, generatedAt, draft, onNote, onAction }) {
   const data = evidence?.data ?? null;
   const t = entry?.task ?? data?.task ?? null;
   if (!t) {
@@ -240,14 +240,55 @@ export function taskDetail({ entry, taskKey, evidence, result, generatedAt }) {
   }
 
   const ref = taskItemRef(t) || taskRef(t);
+  // A running task takes a note: it is saved now and the task is queued again when this run ends.
+  const sending = result?.status === 'sending';
+  const note = draft?.note ?? '';
+  const noteButton = { action: 'reply', label: 'Send note', text: note.trim() || undefined };
+  const noteForm = type === 'running' && onAction
+    ? h(
+        'form.answer',
+        { key: 'answer', 'aria-label': 'Note for the agent', on: { submit: (e) => { e.preventDefault(); if (noteButton.text && !sending) onAction(noteButton); } } },
+        h(
+          'div.note',
+          h('label.note-label', { for: 'reply-note' }, 'Note for the agent'),
+          h('textarea.control.reply', {
+            id: 'reply-note',
+            rows: '3',
+            maxlength: String(MAX_TEXT),
+            placeholder: 'Something it should know or do next',
+            value: note,
+            disabled: sending || null,
+            'aria-describedby': 'after-line',
+            on: {
+              input: (e) => onNote(e.currentTarget.value),
+              keydown: (e) => {
+                if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+                  e.preventDefault();
+                  if (noteButton.text && !sending) onAction(noteButton);
+                }
+              },
+            },
+          }),
+        ),
+        h(
+          'div.action-bar',
+          h('button.btn.primary', { type: 'button', disabled: !noteButton.text || sending || null, 'aria-describedby': 'after-line', on: { click: () => onAction(noteButton) } }, sending ? 'Sending…' : 'Send note'),
+        ),
+        result?.status === 'error'
+          ? h('p.form-error', { role: 'alert', key: 'err' }, levelGlyph('bad', { label: 'Error' }), ' ', `Not sent: ${errorMessage(result.error)}`)
+          : null,
+        h('p.after', { id: 'after-line' }, `Your note is saved on ${ref} now. The agent has not seen it mid-run; the task is queued again when this run finishes.`),
+      )
+    : null;
   return h(
     'article.item',
-    { key: `item:task:${t.task_key}` },
+    { key: `item:task:${t.task_key}`, class: noteForm ? 'has-bar' : null },
     h('div.item-meta', tagEl, h('span', ref), since ? h('span', '· ', since) : null, h('span.item-gh-wrap', ghLink(url))),
     h('h1.item-title', { id: 'detail-title', tabindex: '-1' }, t.title ?? t.loop_id ?? t.task_key),
     result?.status === 'done' ? banner(result) : null,
     h('section.ask', h('p.lead', lead), h('p.headline', { class: headlineMono ? 'mono' : null }, headline), context),
     factsGrid(facts),
+    noteForm,
     evidence ? evidence.render({ timelineOpen: true, outputOpen: type === 'running' }) : null,
   );
 }

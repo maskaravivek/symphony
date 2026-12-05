@@ -105,6 +105,7 @@ interface Harness {
   factoryCalls: () => number;
   events: ChangeEvent[];
   port: number;
+  flush(): Promise<number>;
   close(): Promise<void>;
 }
 
@@ -165,6 +166,7 @@ async function harness(list: BridgeTask[], extra: Partial<DashboardServerOptions
     factoryCalls: () => calls,
     events,
     port,
+    flush: () => handler.flushPending(),
     close: async () => {
       handler.close();
       await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -304,12 +306,57 @@ test('resume returning false is reported as saved but not requeued', async () =>
   }
 });
 
-test('a running task is refused with 409 and nothing is posted', async () => {
+test('a reply to a running task is saved, queued, and requeued once the run has ended', async () => {
+  const running = task('default#42', { status: 'agent-running', pause_reason: null });
+  const h = await harness([running]);
+  try {
+    const response = await post(h.port, '/api/actions/task', { task_key: 'default/42', action: 'reply', text: 'use sqlite' });
+    assert.equal(response.status, 200);
+    const result = response.json();
+    assert.equal(result.resumed, false);
+    assert.equal(result.queued, true);
+    assert.match(result.message as string, /^Saved on GitHub for .*mid-run.*queued again when this run finishes\.$/);
+    assert.equal(h.backend.comments.length, 1);
+    assert.match(h.backend.comments[0]!.text, /use sqlite$/);
+    assert.equal(h.backend.resumes.length, 0);
+
+    // Still running: nothing happens and the reply keeps waiting.
+    assert.equal(await h.flush(), 1);
+    assert.equal(h.backend.resumes.length, 0);
+
+    // The run ended without having seen the comment: requeue once, then forget it.
+    h.backend.list = [task('default#42', { status: 'completed', pause_reason: null, last_seen_comment_id: null })];
+    assert.equal(await h.flush(), 0);
+    assert.deepEqual(h.backend.resumes.map((entry) => entry.key), ['default#42']);
+    assert.equal(await h.flush(), 0);
+    assert.equal(h.backend.resumes.length, 1);
+  } finally {
+    await h.close();
+  }
+});
+
+test('a queued reply is not requeued when a later run already saw the comment, or the task is gone', async () => {
+  const h = await harness([task('default#42', { status: 'retry-wait', pause_reason: null }), task('default#43', { status: 'agent-running', pause_reason: null })]);
+  try {
+    await post(h.port, '/api/actions/task', { task_key: 'default/42', action: 'retry', text: 'try the other branch' });
+    await post(h.port, '/api/actions/task', { task_key: 'default/43', action: 'reply', text: 'note' });
+    assert.equal(h.backend.comments.length, 2);
+    h.backend.list = [task('default#42', { status: 'completed', pause_reason: null, last_seen_comment_id: 5 })];
+    assert.equal(await h.flush(), 0);
+    assert.equal(h.backend.resumes.length, 0);
+  } finally {
+    await h.close();
+  }
+});
+
+test('a running task with nothing to save, or a plan approval, is refused with 409', async () => {
   const h = await harness([task('default#42', { status: 'agent-running', pause_reason: null })]);
   try {
-    const response = await post(h.port, '/api/actions/task', { task_key: 'default/42', action: 'reply', text: 'hello' });
-    assert.equal(response.status, 409);
-    assert.match(response.json().error as string, /agent is running/);
+    const retry = await post(h.port, '/api/actions/task', { task_key: 'default/42', action: 'retry' });
+    assert.equal(retry.status, 409);
+    assert.match(retry.json().error as string, /agent is running/);
+    const approve = await post(h.port, '/api/actions/task', { task_key: 'default/42', action: 'approve_plan', text: 'ok' });
+    assert.equal(approve.status, 409);
     assert.equal(h.backend.comments.length, 0);
     assert.equal(h.backend.resumes.length, 0);
     assert.equal(h.events.length, 0);

@@ -20,6 +20,7 @@ import { locateUiDir, resolveUiPath, sendStaticFile } from './static.js';
 import { DashboardChangeStream } from './stream.js';
 
 export const DEFAULT_DASHBOARD_REFRESH_MS = 300_000;
+const PENDING_FLUSH_MS = 30_000;
 
 export interface DashboardServerOptions {
   config?: string;
@@ -40,6 +41,8 @@ export interface DashboardServerOptions {
    * backend (`createBridgeBackend`), created on the first action and reused.
    */
   actionBackend?: () => Promise<DashboardActionBackend>;
+  /** Where replies sent mid-run wait for the run to end. Defaults to `.symphony/dashboard-pending.json` next to the config. */
+  pendingRepliesFile?: string;
   /**
    * Extra browser origins (e.g. `https://dash.example.com`) allowed to post actions. Needed when a
    * proxy rewrites Host (a Cloudflare tunnel with `httpHostHeader: localhost`), since otherwise the
@@ -63,6 +66,8 @@ export type DashboardRequestHandler = ((req: IncomingMessage, res: ServerRespons
   /** Stops file watchers and ends open event streams. */
   close(): void;
   stream: DashboardChangeStream;
+  /** Requeues replies saved mid-run whose run has ended; also runs on a timer. Returns how many still wait. */
+  flushPending(): Promise<number>;
 };
 
 class BadRequestError extends Error {
@@ -289,8 +294,15 @@ export function createDashboardRequestHandler(options: Omit<DashboardServerOptio
   const actions = createDashboardActions({
     backend: actionBackend,
     attentionDir: attentionDirFor(path.resolve(options.config ?? options.workflow ?? 'WORKFLOW.md')),
+    pendingFile: options.pendingRepliesFile
+      ?? path.join(path.dirname(path.resolve(options.config ?? options.workflow ?? 'WORKFLOW.md')), '.symphony', 'dashboard-pending.json'),
     onChange: (repoId) => stream.emit({ at: new Date().toISOString(), scope: 'local', repo_id: repoId }),
   });
+  // Replies saved while an agent was mid-run are requeued once that run has ended.
+  const flushTimer = setInterval(() => {
+    void actions.flushPending().catch(() => console.error('Dashboard could not requeue a saved reply; it will try again.'));
+  }, PENDING_FLUSH_MS);
+  flushTimer.unref();
   const allowedOrigins = new Set((options.allowedOrigins ?? []).map((origin) => {
     const normalized = normalizeOrigin(origin);
     if (!normalized) throw new Error(`Invalid allowed origin: ${origin} (expected e.g. https://dash.example.com)`);
@@ -385,8 +397,12 @@ export function createDashboardRequestHandler(options: Omit<DashboardServerOptio
   };
 
   return Object.assign(handler, {
-    close: () => stream.close(),
+    close: () => {
+      clearInterval(flushTimer);
+      stream.close();
+    },
     stream,
+    flushPending: () => actions.flushPending(),
   });
 }
 

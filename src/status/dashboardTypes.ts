@@ -328,6 +328,8 @@ export interface ActionResult {
   ok: true;
   /** False when the text was saved but the task could not be requeued (labels, state, a newer run). */
   resumed: boolean;
+  /** True when the agent was mid-run: the text is saved and the task is requeued once that run ends. */
+  queued?: boolean;
   /** One sentence for the user, e.g. "Answer posted on #311. The agent will resume at the next poll." */
   message: string;
 }

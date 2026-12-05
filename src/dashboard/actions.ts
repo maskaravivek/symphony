@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import fs from 'node:fs/promises';
+import path from 'node:path';
 
 import { readAttention, resolveAttention } from '../attention/attention.js';
 import type { ActionResult, AttentionActionRequest, TaskActionRequest } from '../status/dashboardTypes.js';
@@ -29,11 +31,51 @@ export interface DashboardActionsOptions {
   attentionDir: string;
   /** Called after an action changed something, with the dashboard repo id when known. */
   onChange?: (repoId: string | null) => void;
+  /**
+   * Where replies sent while the agent was mid-run wait until that run ends (see `flushPending`).
+   * Without it a reply to a running task is refused.
+   */
+  pendingFile?: string;
 }
 
 export interface DashboardActions {
   task(body: unknown): Promise<ActionResult>;
   attention(body: unknown): Promise<ActionResult>;
+  /**
+   * Requeues tasks whose run has ended since a reply was saved for them, as the Telegram bridge does.
+   * Returns how many replies are still waiting. Cheap when nothing is waiting: the backend is not touched.
+   */
+  flushPending(): Promise<number>;
+}
+
+/** Bridge task key → the saved comment a later run has to pick up. */
+type PendingReplies = Record<string, { comment_id: number; queued_at: string }>;
+
+async function readPending(file: string): Promise<PendingReplies> {
+  try {
+    const value: unknown = JSON.parse(await fs.readFile(file, 'utf8'));
+    if (!isRecord(value)) return {};
+    const pending: PendingReplies = {};
+    for (const [key, entry] of Object.entries(value)) {
+      if (isRecord(entry) && Number.isSafeInteger(entry.comment_id) && typeof entry.queued_at === 'string') {
+        pending[key] = { comment_id: entry.comment_id as number, queued_at: entry.queued_at };
+      }
+    }
+    return pending;
+  } catch {
+    return {};
+  }
+}
+
+async function writePending(file: string, pending: PendingReplies): Promise<void> {
+  await fs.mkdir(path.dirname(file), { recursive: true });
+  const temporary = `${file}.${randomUUID()}.tmp`;
+  try {
+    await fs.writeFile(temporary, JSON.stringify(pending, null, 2), { mode: 0o600 });
+    await fs.rename(temporary, file);
+  } finally {
+    await fs.rm(temporary, { force: true });
+  }
 }
 
 /** Same set as the bridge's `busy()`: a run is in progress or about to retry on its own. */
@@ -146,6 +188,45 @@ export function createDashboardActions(options: DashboardActionsOptions): Dashbo
     return (await backend.tasks()).find((entry) => entry.key === bridgeKey);
   }
 
+  // One writer at a time for the pending file, so a reply and a flush cannot lose each other's change.
+  let pendingWrites: Promise<unknown> = Promise.resolve();
+  function updatePending(change: (pending: PendingReplies) => void): Promise<void> {
+    const file = options.pendingFile!;
+    const next = pendingWrites.then(async () => {
+      const pending = await readPending(file);
+      change(pending);
+      await writePending(file, pending);
+    });
+    pendingWrites = next.catch(() => {});
+    return next;
+  }
+
+  async function flushPending(): Promise<number> {
+    if (!options.pendingFile) return 0;
+    await pendingWrites;
+    const waiting = await readPending(options.pendingFile);
+    if (!Object.keys(waiting).length) return 0;
+    const backend = await options.backend();
+    const tasks = await backend.tasks();
+    let left = 0;
+    for (const [key, entry] of Object.entries(waiting)) {
+      const current = tasks.find((candidate) => candidate.key === key);
+      if (current && busy(current)) {
+        left += 1;
+        continue;
+      }
+      // The run context cursor proves whether a later run already consumed this comment.
+      if (current && (current.state.last_seen_comment_id ?? 0) < entry.comment_id && !inFlight.has(`task:${key}`)) {
+        await backend.resume(current);
+      }
+      await updatePending((pending) => {
+        if (pending[key]?.comment_id === entry.comment_id) delete pending[key];
+      });
+      options.onChange?.(repoOfBridgeKey(key));
+    }
+    return left;
+  }
+
   async function task(body: unknown): Promise<ActionResult> {
     const request = parseTaskActionRequest(body);
     const parsed = bridgeTaskKey(request.task_key);
@@ -154,10 +235,23 @@ export function createDashboardActions(options: DashboardActionsOptions): Dashbo
       const backend = await options.backend();
       const task = await findTask(backend, parsed.bridgeKey);
       if (!task) throw new DashboardActionError(404, 'Task not found.');
-      // The bridge keeps a pending follow-up and requeues after the run; the dashboard has no such
-      // state, so it refuses instead of saving text the running agent will never see.
+      // Mid-run, like the bridge: save the text now and requeue once this run has ended. The running
+      // agent has not seen it; `flushPending` checks whether a later run picked it up by itself.
       if (busy(task)) {
-        throw new DashboardActionError(409, 'The agent is running on this task right now. Try again when the run has finished.');
+        if (request.action === 'approve_plan') throw new DashboardActionError(409, 'This task is not waiting for plan approval.');
+        if (request.text === null || !options.pendingFile) {
+          throw new DashboardActionError(409, 'The agent is running on this task right now. Try again when the run has finished.');
+        }
+        const marker = `<!-- symphony-dashboard:${randomUUID()} -->`;
+        const commentId = await backend.comment(task, marker, `User instruction received through the Symphony dashboard:\n\n${request.text}`);
+        await updatePending((pending) => { pending[task.key] = { comment_id: commentId, queued_at: new Date().toISOString() }; });
+        options.onChange?.(parsed.repoId);
+        return {
+          ok: true,
+          resumed: false,
+          queued: true,
+          message: `${task.state.loop_id ? 'Saved locally' : 'Saved on GitHub'} for ${label(task)}. The agent is mid-run and has not seen it yet; it will be queued again when this run finishes.`,
+        };
       }
       // Same handoff rules as a Telegram reply to a handoff message.
       const handoff = requiredAction(task)?.handoff === true;
@@ -210,5 +304,5 @@ export function createDashboardActions(options: DashboardActionsOptions): Dashbo
     });
   }
 
-  return { task, attention };
+  return { task, attention, flushPending };
 }

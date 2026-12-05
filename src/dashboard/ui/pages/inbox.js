@@ -105,7 +105,8 @@ export function createInboxPage(ctx) {
   // -- actions --------------------------------------------------------------
 
   async function runAction(entry, button) {
-    const item = entry.item;
+    // Running tasks have no attention item; a note to them only needs the task key.
+    const item = entry.item ?? { id: entry.id, task_key: entry.task.task_key, since: null };
     const base = { action: button.action, itemId: item.id, since: item.since };
     if (button.text && button.text.length > MAX_TEXT) {
       results.set(entry.id, { ...base, status: 'error', error: new Error(`The text is ${button.text.length} characters; the limit is ${MAX_TEXT}.`) });
@@ -127,6 +128,7 @@ export function createInboxPage(ctx) {
         : await postAction('/api/actions/task', { task_key: item.task_key, action: button.action, ...(button.text ? { text: button.text } : {}) }, { mock });
       results.set(entry.id, { ...base, status: 'done', message: res.message, resumed: res.resumed, snapshot: entry, at: Date.now() });
       if (isMockMode()) handled.add(item.id);
+      if (!entry.item) drafts.delete(entry.id);
       announce(res.message);
       ctx.loadOverview().catch(() => {});
     } catch (error) {
@@ -187,7 +189,17 @@ export function createInboxPage(ctx) {
       const taskKey = selection.slice(5);
       const ev = evidenceFor(taskKey);
       ctx.setTitle(entry?.ref ?? taskKey);
-      return taskDetail({ entry, taskKey, evidence: ev, result: recentResult(selection), generatedAt: ov.generated_at });
+      const draft = draftFor(selection);
+      return taskDetail({
+        entry,
+        taskKey,
+        evidence: ev,
+        result: results.get(selection)?.status === 'done' ? recentResult(selection) : results.get(selection),
+        generatedAt: ov.generated_at,
+        draft,
+        onNote: (value) => { draft.note = value; clearError(selection); render(); },
+        onAction: entry?.task ? (button) => runAction(entry, button) : null,
+      });
     }
     releaseEvidence();
     ctx.setTitle('Inbox');
