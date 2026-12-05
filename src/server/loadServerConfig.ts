@@ -6,6 +6,7 @@ import { SymphonyConfigError } from '../utils/errors.js';
 import { expandHomeDir } from '../utils/fs.js';
 import type { ServerConfig, ServerRepoConfig } from './types.js';
 import { normalizeChiefOfStaffConfig } from '../chiefOfStaff/config.js';
+import { isWorkflowRef, registerWorkflowRef } from '../workflow/workflowSource.js';
 
 type AnyRecord = Record<string, unknown>;
 
@@ -51,6 +52,9 @@ export function normalizeServerConfig(raw: unknown, configPath: string): ServerC
   const reposRaw = raw.repos;
   if (!Array.isArray(reposRaw)) throw new SymphonyConfigError('repos must be an array');
 
+  const workflowRef = asString(raw.workflow_ref, 'workflow_ref')?.trim() || null;
+  if (workflowRef && !isWorkflowRef(workflowRef)) throw new SymphonyConfigError('workflow_ref must look like origin/main');
+
   const seenIds = new Set<string>();
   const repos: ServerRepoConfig[] = reposRaw.map((entry, index) => {
     const keyPath = `repos[${index}]`;
@@ -67,8 +71,11 @@ export function normalizeServerConfig(raw: unknown, configPath: string): ServerC
     const workflow = asString(entry.workflow, `${keyPath}.workflow`);
     if (!workflow) throw new SymphonyConfigError(`${keyPath}.workflow is required`);
 
+    const repoRef = entry.workflow_ref === false ? null : (asString(entry.workflow_ref, `${keyPath}.workflow_ref`)?.trim() || workflowRef);
+    if (repoRef && !isWorkflowRef(repoRef)) throw new SymphonyConfigError(`${keyPath}.workflow_ref must look like origin/main`);
     return {
       id,
+      ...(repoRef ? { workflow_ref: repoRef } : {}),
       workflow: resolveWorkflowPath(configPath, workflow),
       max_concurrent_agents: asPositiveNumber(entry.max_concurrent_agents, `${keyPath}.max_concurrent_agents`),
       enabled: asBoolean(entry.enabled, `${keyPath}.enabled`) ?? true,
@@ -96,5 +103,8 @@ export function normalizeServerConfig(raw: unknown, configPath: string): ServerC
 export async function loadServerConfigFromFile(configPath: string): Promise<ServerConfig> {
   const rawText = await fs.readFile(configPath, 'utf8');
   const rawConfig = parseYaml(rawText);
-  return normalizeServerConfig(rawConfig, configPath);
+  const config = normalizeServerConfig(rawConfig, configPath);
+  // From here on every load of these workflows, in this process, reads the committed text on the ref.
+  for (const repo of config.repos) registerWorkflowRef(repo.workflow, repo.workflow_ref ?? null);
+  return config;
 }

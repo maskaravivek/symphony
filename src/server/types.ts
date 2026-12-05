@@ -11,6 +11,8 @@ export interface ServerAgentConfig {
 export interface ServerRepoConfig {
   id: string;
   workflow: string;
+  /** Read the workflow as committed on this ref (e.g. `origin/main`) instead of the file on disk. */
+  workflow_ref?: string | null;
   max_concurrent_agents: number | null;
   enabled: boolean;
 }

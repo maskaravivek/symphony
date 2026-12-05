@@ -106,8 +106,10 @@ they want.
      that works for a switched-off loop too and leaves it switched off.
    - To add, change, switch on or off, or remove a loop, edit that repository's WORKFLOW.md. Symphony reads the
      file from the repository's main checkout on every poll, so do it as a tracked change: make the edit on a
-     branch, open a pull request, and once it is merged run \`git pull --ff-only\` in the main checkout so the
-     change takes effect. Never leave the edit uncommitted in the main checkout. Write a complete prompt (the
+     branch, open a pull request and get it merged. With \`workflow_ref: origin/main\` in symphony.config.yml
+     (the normal setup) Symphony reads the merged file within one poll; an uncommitted edit or another branch
+     in the main checkout has no effect. Without that setting, also run \`git pull --ff-only\` in the main
+     checkout. Never leave the edit uncommitted in the main checkout. Write a complete prompt (the
      loop's agent sees only that) and always include a \`description\`. Reply with the pull request link and say
      when the loop will first run.
 

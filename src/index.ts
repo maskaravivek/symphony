@@ -1,3 +1,4 @@
+import { enableWorkflowRefFetch } from './workflow/workflowSource.js';
 import { attentionDirFor } from './attention/attention.js';
 import { Command } from 'commander';
 import { execFile, spawn } from 'node:child_process';
@@ -307,6 +308,7 @@ async function main(): Promise<void> {
     .action(async (options: { config?: string; workflow: string; once: boolean }) => {
       const controlPath = options.config ? resolveConfigPath(options.config) : await resolveWorkflowPath(options.workflow);
       await configurePersistentLogging(path.join(path.dirname(controlPath), '.symphony', 'logs'), 30);
+      enableWorkflowRefFetch();
       const orchestrator = options.config
         ? new MultiRepoOrchestrator({ configPath: controlPath })
         : new Orchestrator({ workflowPath: controlPath, attentionDir: attentionDirFor(controlPath) });

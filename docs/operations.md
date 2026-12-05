@@ -21,6 +21,20 @@ The dashboard reads local state:
 
 GitHub is used only to enrich titles, labels, and open PRs; results are cached per repository for five minutes and refreshed in the background, so a slow or rate-limited GitHub never blocks the page (it appears as a GitHub backoff flag instead). The page updates through `/api/stream`, which watches those directories with `fs.watch`. Artifact and agent-log views read only recognized Symphony files inside configured workspace roots. The legacy `/api/board` JSON remains available.
 
+## Reading workflows from the default branch
+
+By default Symphony reads each `WORKFLOW.md` from the file on disk, so the branch a checkout happens to be on, or an uncommitted edit, changes what runs. Set `workflow_ref` in the central config to read the committed file on a ref instead:
+
+```yaml
+workflow_ref: origin/main   # all repositories
+repos:
+  - id: example
+    workflow: ../example/WORKFLOW.md
+    workflow_ref: origin/release   # or `false` to read this one from disk
+```
+
+The orchestrator fetches that ref before loading a workflow (at most once a minute per repository; it updates the remote-tracking ref only and never touches the working tree or the checked-out branch). The dashboard, the Telegram bridge and the CLI read whatever was last fetched. A workflow change therefore takes effect once it is merged, within one poll, and local edits to `WORKFLOW.md` have no effect until then. If the ref or the file on it does not exist, Symphony logs `workflow_ref_unavailable` once and reads the file on disk. Relative paths in the workflow still resolve against the checkout's folder.
+
 ## Primary checkout sync
 
 In multi-repository mode, optional primary-checkout sync keeps local workflows and other files current with remote `main`.

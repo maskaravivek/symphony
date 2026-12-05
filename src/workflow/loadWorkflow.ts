@@ -1,5 +1,5 @@
+import { readWorkflowText } from './workflowSource.js';
 import { BUILD_WATCH_DEFAULTS, type BuildWatchConfig } from '../buildWatch/buildWatch.js';
-import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { parse as parseYaml } from 'yaml';
@@ -654,7 +654,7 @@ export async function loadWorkflowFromFile(
   workflowPath: string,
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<LoadedWorkflow> {
-  const rawText = await fs.readFile(workflowPath, 'utf8');
+  const rawText = await readWorkflowText(workflowPath);
   const { yaml, body } = splitFrontMatter(rawText);
 
   const rawConfig = yaml ? parseYaml(yaml) : {};

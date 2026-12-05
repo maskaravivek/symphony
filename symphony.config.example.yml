@@ -33,3 +33,7 @@ chief_of_staff:
   workspace: ~/.symphony/chief-of-staff
   turn_timeout_ms: 1800000      # 30 minutes per turn
   session_max_age_ms: 604800000 # start a new conversation weekly; NOTES.md carries over
+
+# Read each WORKFLOW.md as committed on this ref instead of the file on disk, so a checkout left on
+# another branch or an uncommitted edit cannot change what runs. Override per repository, or set false.
+# workflow_ref: origin/main
