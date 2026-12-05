@@ -1,6 +1,10 @@
 polling:
   interval_ms: 30000
 
+# Daily build watcher for every repo (Actions, Cloudflare, Railway and other GitHub checks on the default branch).
+# A repo's WORKFLOW.md can override it with its own build_watch section.
+build_watch:
+  enabled: true
 repository_sync:
   enabled: true
   interval_ms: 43200000 # 12 hours

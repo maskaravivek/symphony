@@ -1,3 +1,4 @@
+import type { BuildWatchConfig } from '../buildWatch/buildWatch.js';
 export interface EpicTrackerConfig {
   enabled: boolean;
   relationship_source: 'native_subissues';
@@ -168,6 +169,7 @@ export interface WorkflowConfig {
   merge: MergeConfig;
   loops: ScheduledLoopConfig[];
   agents: AgentsConfig;
+  build_watch?: BuildWatchConfig;
 }
 
 export interface LoadedWorkflow {

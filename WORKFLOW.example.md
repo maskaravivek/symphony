@@ -61,6 +61,19 @@ merge:
       any_labels: [no-automerge]
       target_branches: [production]
 
+# Daily build watcher: checks the default branch's latest commit (Cloudflare,
+# Railway and any other GitHub check or status) and the latest run of every
+# Actions workflow, including release workflows on tags. A failed Actions run is
+# rerun once; a real failure becomes one ready-for-agent issue labeled
+# ci-failure plus the second-highest priority label. Billing or locked-account
+# failures become Telegram attention items. Issues close once the check passes.
+build_watch:
+  enabled: true
+  # interval_ms: 86400000
+  # branch: main
+  # priority_label: "priority:p1"
+  # ignore: ["Optional Lint", ".github/workflows/experimental.yml"]
+
 # Simple interval triggers: one due trigger starts one agent run. Keep product-
 # specific loop prompts and skill names in the target repository.
 loops:

@@ -106,6 +106,7 @@ export class MultiRepoOrchestrator {
       if (nextRepo) {
         entry.repo = nextRepo;
         entry.orchestrator.setMaxConcurrentAgentsOverride(nextRepo.max_concurrent_agents);
+        entry.orchestrator.setBuildWatchByDefault(config.build_watch.enabled);
       }
     }
 
@@ -118,6 +119,7 @@ export class MultiRepoOrchestrator {
           repoId: repo.id,
           maxConcurrentAgents: repo.max_concurrent_agents,
           attentionDir: attentionDirFor(this.configPath),
+          buildWatchByDefault: config.build_watch.enabled,
         }),
       });
     }

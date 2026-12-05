@@ -53,6 +53,7 @@ import { pruneSessionArtifacts, sessionArtifactDirectory } from '../artifacts/se
 import { writeRepoHeartbeat } from '../status/heartbeat.js';
 import { ATTENTION_PROTOCOL, parseAttentionBlocks, raiseAttention, resolveAttention, type AttentionSource, type RaiseAttentionInput } from '../attention/attention.js';
 import type { RepoHeartbeat } from '../status/dashboardTypes.js';
+import { BUILD_WATCH_DEFAULTS, buildWatchDue, buildWatchStatePath, defaultPriorityLabel, readBuildWatchState, runBuildWatch, writeBuildWatchState } from '../buildWatch/buildWatch.js';
 
 interface DispatchCapacity {
   remaining: number | null;
@@ -120,6 +121,8 @@ export interface OrchestratorOptions {
   maxConcurrentAgents?: number | null;
   /** Shared "needs your attention" store (see src/attention); omitted means nothing is raised. */
   attentionDir?: string | null;
+  /** Server-wide default for repositories whose WORKFLOW.md has no build_watch section. */
+  buildWatchByDefault?: boolean;
 }
 
 interface RetryEntry {
@@ -761,6 +764,7 @@ export class Orchestrator {
   private liveOrphanClaims = new Map<string, LiveOrphanClaim>();
   private recoveringFinalizations = new Set<string>();
   private attentionDir: string | null;
+  private buildWatchByDefault: boolean;
   private consecutiveWorkflowLoadFailures = 0;
 
   private stopped = false;
@@ -772,6 +776,7 @@ export class Orchestrator {
     this.repoId = options.repoId ?? null;
     this.maxConcurrentAgentsOverride = options.maxConcurrentAgents ?? null;
     this.attentionDir = options.attentionDir ?? null;
+    this.buildWatchByDefault = options.buildWatchByDefault ?? false;
   }
 
   /** Raises "needs your attention" items; never lets the attention store break a run. */
@@ -790,6 +795,37 @@ export class Orchestrator {
     try {
       if (await resolveAttention(this.attentionDir, key, resolution)) log('info', 'attention_resolved', { event: 'attention_resolved', repo_id: this.repoId ?? undefined, attention_key: key });
     } catch { /* best effort */ }
+  }
+
+  /** Once a day, files ready-for-agent issues for failing builds on the default branch (see src/buildWatch). */
+  private async runBuildWatchIfDue(config: WorkflowConfig, trackerClient: GithubIssueTrackerClient): Promise<void> {
+    const watch = config.build_watch ?? { ...BUILD_WATCH_DEFAULTS, enabled: this.buildWatchByDefault };
+    if (!watch.enabled) return;
+    const statePath = buildWatchStatePath(config.workspace.root);
+    const state = await readBuildWatchState(statePath);
+    if (!buildWatchDue(watch, state)) return;
+    const repoId = this.repoId ?? config.tracker.repo;
+    const ignoredLabels = new Set(config.tracker.ignored_labels);
+    const queueLabels = [...config.tracker.required_labels, ...(config.tracker.any_required_labels?.slice(0, 1) ?? [])].filter((label) => !ignoredLabels.has(label));
+    try {
+      const result = await runBuildWatch({
+        github: trackerClient.buildWatch(), config: watch, repoId, state, queueLabels,
+        priorityLabel: watch.priority_label ?? defaultPriorityLabel(config.tracker.priority_labels),
+        raiseAttention: (input) => this.raiseAttentionItem(input),
+        resolveAttention: (key, resolution) => this.resolveAttentionItem(key, resolution),
+      });
+      await writeBuildWatchState(statePath, state);
+      log(result.failures.length ? 'warn' : 'info', 'build_watch_checked', {
+        event: 'build_watch_checked', repo_id: repoId, failing: result.failures.map((failure) => failure.key).join(', ') || undefined,
+        reruns: result.reruns, pending: result.pending, created: result.created.join(', ') || undefined,
+        closed: result.closed.join(', ') || undefined, next_check_at: result.next_check_at,
+      } as LogFields);
+    } catch (err) {
+      state.next_check_at = new Date(Date.now() + 60 * 60_000).toISOString();
+      await writeBuildWatchState(statePath, state).catch(() => undefined);
+      if (this.handleGithubRateLimit(config, err, 'build_watch_rate_limited')) return;
+      log('warn', 'build_watch_failed', { event: 'build_watch_failed', repo_id: repoId, error: err instanceof Error ? err.message : String(err) } as LogFields);
+    }
   }
 
   /** SYMPHONY_ATTENTION blocks in an agent's final message become attention items. */
@@ -876,6 +912,10 @@ export class Orchestrator {
 
   getRepoId(): string | null {
     return this.repoId;
+  }
+
+  setBuildWatchByDefault(value: boolean): void {
+    this.buildWatchByDefault = value;
   }
 
   setMaxConcurrentAgentsOverride(value: number | null): void {
@@ -1081,6 +1121,7 @@ export class Orchestrator {
       await this.dispatchConflictResolutions(config, trackerClient, workspaceManager, capacity);
       await this.dispatchPullRequestReviews(config, trackerClient, workspaceManager, capacity);
       await this.dispatchScheduledLoops(config, capacity);
+      await this.runBuildWatchIfDue(config, trackerClient);
 
       let candidates: Issue[];
       let groomingCandidates: Issue[];

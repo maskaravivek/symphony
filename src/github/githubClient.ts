@@ -4,6 +4,7 @@ import type { EpicTreeNode } from '../domain/epic.js';
 import type { GithubTrackerConfig } from '../workflow/types.js';
 import { SymphonyRuntimeError } from '../utils/errors.js';
 import { log } from '../utils/log.js';
+import type { BuildWatchGithub, CommitCheck, FailedJob, WorkflowRun, WorkflowSummary } from '../buildWatch/buildWatch.js';
 
 /** Repo-wide event pages scanned for ready-for-agent label times before falling back to per-issue events. */
 const REPO_EVENT_SCAN_MAX_PAGES = 3;
@@ -292,6 +293,7 @@ function labelDescription(name: string): string {
   if (name === 'needs-info') return 'Symphony paused because it needs input.';
   if (name === 'symphony-failed') return 'Symphony exhausted automated retries because of an operational failure.';
   if (name.startsWith('symphony-review:')) return 'Managed by Symphony PR review workflow.';
+  if (name === 'ci-failure') return 'A build or check on the default branch is failing (opened by the Symphony build watcher).';
   return 'Managed by Symphony.';
 }
 
@@ -737,6 +739,136 @@ export class GithubIssueTrackerClient implements IssueTrackerClient {
         body: { labels },
       });
     }
+  }
+
+  /** GitHub calls the daily build watcher needs (see src/buildWatch). */
+  buildWatch(): BuildWatchGithub {
+    const repoPath = `/repos/${this.tracker.owner}/${this.tracker.repo}`;
+    const api = (suffix: string) => new URL(`${repoPath}${suffix}`, this.tracker.api_base_url);
+    const str = (value: unknown): string | null => typeof value === 'string' ? value : null;
+    const object = (data: unknown, what: string): Record<string, unknown> => {
+      if (!data || typeof data !== 'object') throw new SymphonyRuntimeError(`Expected GitHub ${what} response to be an object`);
+      return data as Record<string, unknown>;
+    };
+    return {
+      repository: `${this.tracker.owner}/${this.tracker.repo}`,
+      defaultBranch: async () => {
+        const { data } = await this.fetchJson(api('').toString());
+        return str(object(data, 'repository').default_branch) ?? 'main';
+      },
+      branchHead: async (branch) => {
+        const { data } = await this.fetchJson(api(`/commits/${encodeURIComponent(branch)}`).toString());
+        const commit = object(data, 'commit');
+        const sha = str(commit.sha);
+        if (!sha) throw new SymphonyRuntimeError(`GitHub returned no commit for ${branch}`);
+        const date = str(((commit.commit as Record<string, unknown> | undefined)?.committer as Record<string, unknown> | undefined)?.date);
+        return { sha, date };
+      },
+      listCommitChecks: async (sha) => {
+        const checks: CommitCheck[] = [];
+        const runsUrl = api(`/commits/${sha}/check-runs`);
+        runsUrl.searchParams.set('per_page', '100');
+        const runs = object((await this.fetchJson(runsUrl.toString())).data, 'check-runs').check_runs;
+        for (const entry of Array.isArray(runs) ? runs as Record<string, unknown>[] : []) {
+          const output = (entry.output ?? {}) as Record<string, unknown>;
+          const detail = [str(output.title), str(output.summary)].filter(Boolean).join(': ').slice(0, 800) || null;
+          checks.push({
+            name: str(entry.name) ?? 'unnamed check',
+            app: str((entry.app as Record<string, unknown> | undefined)?.slug),
+            status: entry.status === 'completed' ? 'completed' : 'pending',
+            conclusion: str(entry.conclusion),
+            url: str(entry.details_url) ?? str(entry.html_url),
+            detail,
+            completed_at: str(entry.completed_at),
+          });
+        }
+        const statuses = object((await this.fetchJson(api(`/commits/${sha}/status`).toString())).data, 'commit status').statuses;
+        for (const entry of Array.isArray(statuses) ? statuses as Record<string, unknown>[] : []) {
+          const state = str(entry.state) ?? 'pending';
+          checks.push({
+            name: str(entry.context) ?? 'unnamed status', app: null,
+            status: state === 'pending' ? 'pending' : 'completed', conclusion: state === 'pending' ? null : state,
+            url: str(entry.target_url), detail: str(entry.description), completed_at: str(entry.updated_at),
+          });
+        }
+        return checks;
+      },
+      listWorkflows: async () => {
+        const url = api('/actions/workflows');
+        url.searchParams.set('per_page', '100');
+        const workflows = object((await this.fetchJson(url.toString())).data, 'workflows').workflows;
+        return (Array.isArray(workflows) ? workflows as Record<string, unknown>[] : []).map((entry): WorkflowSummary => ({
+          id: Number(entry.id), name: str(entry.name) ?? str(entry.path) ?? 'workflow', path: str(entry.path) ?? '', state: str(entry.state) ?? 'unknown',
+        }));
+      },
+      listWorkflowRuns: async (workflowId, limit) => {
+        const url = api(`/actions/workflows/${workflowId}/runs`);
+        url.searchParams.set('per_page', String(limit));
+        url.searchParams.set('exclude_pull_requests', 'true');
+        const runs = object((await this.fetchJson(url.toString())).data, 'workflow runs').workflow_runs;
+        return (Array.isArray(runs) ? runs as Record<string, unknown>[] : []).map((entry): WorkflowRun => ({
+          id: Number(entry.id), workflow_id: Number(entry.workflow_id), name: str(entry.name) ?? 'workflow', event: str(entry.event) ?? '',
+          head_branch: str(entry.head_branch), head_sha: str(entry.head_sha) ?? '', status: str(entry.status) ?? 'unknown',
+          conclusion: str(entry.conclusion), run_attempt: Number(entry.run_attempt ?? 1), url: str(entry.html_url) ?? '',
+          created_at: str(entry.created_at) ?? new Date(0).toISOString(),
+        }));
+      },
+      listTagNames: async () => {
+        const url = api('/tags');
+        url.searchParams.set('per_page', '100');
+        const { data } = await this.fetchJson(url.toString());
+        return (Array.isArray(data) ? data as Record<string, unknown>[] : []).map((tag) => str(tag.name)).filter((name): name is string => !!name);
+      },
+      rerunFailedJobs: async (runId) => {
+        await this.fetchJson(api(`/actions/runs/${runId}/rerun-failed-jobs`).toString(), { method: 'POST', allowNoContent: true });
+      },
+      failedJobs: async (runId) => {
+        const url = api(`/actions/runs/${runId}/jobs`);
+        url.searchParams.set('filter', 'latest');
+        url.searchParams.set('per_page', '100');
+        const jobs = object((await this.fetchJson(url.toString())).data, 'jobs').jobs;
+        const failed = (Array.isArray(jobs) ? jobs as Record<string, unknown>[] : []).filter((job) => job.conclusion === 'failure' || job.conclusion === 'timed_out');
+        const out: FailedJob[] = [];
+        for (const job of failed.slice(0, 5)) {
+          const steps = (Array.isArray(job.steps) ? job.steps as Record<string, unknown>[] : [])
+            .filter((step) => step.conclusion === 'failure' || step.conclusion === 'timed_out').map((step) => str(step.name) ?? 'step');
+          let annotations: string[] = [];
+          try {
+            const { data } = await this.fetchJson(api(`/check-runs/${Number(job.id)}/annotations`).toString());
+            annotations = (Array.isArray(data) ? data as Record<string, unknown>[] : [])
+              .map((note) => str(note.message)?.split('\n')[0]?.slice(0, 300) ?? '').filter(Boolean);
+          } catch {
+            // Annotations are a nice-to-have.
+          }
+          out.push({ name: str(job.name) ?? 'job', steps, annotations });
+        }
+        return out;
+      },
+      listOpenIssuesWithLabel: async (label) => {
+        const url = api('/issues');
+        url.searchParams.set('state', 'open');
+        url.searchParams.set('labels', label);
+        url.searchParams.set('per_page', '100');
+        const issues = await this.fetchAllPages<GithubIssuePayload>(url.toString());
+        return issues.filter((issue) => !issue.pull_request && typeof issue.number === 'number').map((issue) => ({
+          number: issue.number!, title: issue.title ?? '', body: issue.body ?? '', url: issue.html_url ?? '',
+        }));
+      },
+      createIssue: async (title, body, labels) => {
+        const { data } = await this.fetchJson(api('/issues').toString(), { method: 'POST', body: { title, body, labels } });
+        const issue = this.intakeResult(data as GithubIssuePayload);
+        return { number: issue.number, url: issue.url };
+      },
+      commentOnIssue: async (number, body) => {
+        await this.createIssueComment(number, body);
+      },
+      closeIssue: async (number) => {
+        await this.fetchJson(api(`/issues/${number}`).toString(), { method: 'PATCH', body: { state: 'closed', state_reason: 'completed' } });
+      },
+      ensureLabels: async (labels) => {
+        for (const label of labels) await this.createLabelIfMissing(label);
+      },
+    };
   }
 
   async createLabelIfMissing(name: string): Promise<void> {

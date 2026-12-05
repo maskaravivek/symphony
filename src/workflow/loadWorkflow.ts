@@ -1,3 +1,4 @@
+import { BUILD_WATCH_DEFAULTS, type BuildWatchConfig } from '../buildWatch/buildWatch.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
@@ -434,6 +435,22 @@ function normalizeScheduledLoops(value: unknown): ScheduledLoopConfig[] {
   });
 }
 
+function normalizeBuildWatch(value: unknown): BuildWatchConfig | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (!isRecord(value)) throw new SymphonyConfigError('build_watch must be an object');
+  const intervalMs = asNumber(value.interval_ms, 'build_watch.interval_ms') ?? BUILD_WATCH_DEFAULTS.interval_ms;
+  if (!Number.isFinite(intervalMs) || intervalMs < 60_000) throw new SymphonyConfigError('build_watch.interval_ms must be at least 60000');
+  const ignore = value.ignore ?? [];
+  if (!Array.isArray(ignore) || ignore.some((entry) => typeof entry !== 'string')) throw new SymphonyConfigError('build_watch.ignore must be a list of names');
+  return {
+    enabled: asBoolean(value.enabled, 'build_watch.enabled') ?? true,
+    interval_ms: intervalMs,
+    branch: asTrimmedStringOrNull(value.branch, 'build_watch.branch'),
+    priority_label: asTrimmedStringOrNull(value.priority_label, 'build_watch.priority_label'),
+    ignore: (ignore as string[]).map((entry) => entry.trim()).filter(Boolean),
+  };
+}
+
 function normalizeWorkflowConfig(raw: unknown): WorkflowConfig {
   if (!isRecord(raw)) throw new SymphonyConfigError('WORKFLOW.md front matter must be a YAML object');
 
@@ -627,6 +644,7 @@ function normalizeWorkflowConfig(raw: unknown): WorkflowConfig {
     merge,
     loops,
     agents,
+    build_watch: normalizeBuildWatch(raw.build_watch),
   };
 }
 

@@ -18,6 +18,8 @@ export interface ServerRepoConfig {
 export interface ServerConfig {
   polling: ServerPollingConfig;
   repository_sync: { enabled: boolean; interval_ms: number };
+  /** Turns the daily build watcher on for every repository whose WORKFLOW.md doesn't configure build_watch. */
+  build_watch: { enabled: boolean };
   agent: ServerAgentConfig;
   repos: ServerRepoConfig[];
   chief_of_staff: ChiefOfStaffConfig;
