@@ -2,6 +2,7 @@
 // keyboard shortcuts. The inbox (./pages/inbox.js) renders Home, tasks and
 // notices; Repo, History and Events are separate pages. Shared code in ./lib/.
 
+import { readTheme, setTheme, otherTheme } from './lib/theme.js';
 import { h, render, onRequestRender, startTicker, timeEl } from './lib/dom.js';
 import { parseHash, matchRoute, buildHash, sameRoute, isInboxRoute } from './lib/router.js';
 import { createScope, getJson, isAbort, isMockMode, errorMessage } from './lib/api.js';
@@ -22,6 +23,7 @@ const PAGES = {
   'not-found': createNotFoundPage,
 };
 
+
 const headerEl = document.getElementById('app-header');
 const mainEl = document.getElementById('main');
 const footerEl = document.getElementById('app-footer');
@@ -33,6 +35,7 @@ const shell = {
   overviewController: null,
   githubRefreshing: false,
   liveState: 'connecting',
+  theme: setTheme(readTheme(globalThis.localStorage)),
 };
 
 let current = null; // { route, pageName, query, page, scope }
@@ -165,6 +168,15 @@ function renderHeader() {
             on: { click: refreshGithub },
           },
           shell.githubRefreshing ? 'Refreshing…' : 'Refresh',
+        ),
+        h(
+          'button.quiet-button.theme-button',
+          {
+            type: 'button',
+            title: `Switch to ${otherTheme(shell.theme)} mode`,
+            on: { click: () => { shell.theme = setTheme(otherTheme(shell.theme)); renderHeader(); } },
+          },
+          otherTheme(shell.theme) === 'dark' ? 'Dark mode' : 'Light mode',
         ),
       ),
     ),

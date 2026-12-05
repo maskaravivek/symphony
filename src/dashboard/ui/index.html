@@ -6,6 +6,8 @@
   <meta name="color-scheme" content="light">
   <title>Symphony</title>
   <link rel="icon" href="data:,">
+  <!-- Apply a remembered dark choice before first paint; light is the default (see lib/theme.js). -->
+  <script>try { if (localStorage.getItem('symphony.theme') === 'dark') document.documentElement.dataset.theme = 'dark'; } catch (e) {}</script>
   <link rel="stylesheet" href="/ui/styles.css">
   <script type="module" src="/ui/app.js"></script>
 </head>
