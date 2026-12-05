@@ -68,6 +68,9 @@ interface FakeBackend extends DashboardActionBackend {
   resumes: Array<{ key: string; options: { approvePlan?: boolean; handoff?: boolean } | undefined }>;
   list: BridgeTask[];
   resumeResult: boolean;
+  closed: string[];
+  queued: string[];
+  issueOpen: boolean;
   awaiting: boolean | undefined;
   failWith?: Error;
 }
@@ -78,7 +81,18 @@ function fakeBackend(list: BridgeTask[]): FakeBackend {
     resumes: [],
     list,
     resumeResult: true,
+    closed: [],
+    queued: [],
+    issueOpen: true,
     awaiting: undefined,
+    async closeIssue(repoId, number) {
+      if (backend.issueOpen) backend.closed.push(`${repoId}#${number}`);
+      return backend.issueOpen;
+    },
+    async queueIssue(repoId, number) {
+      if (backend.issueOpen) backend.queued.push(`${repoId}#${number}`);
+      return backend.issueOpen;
+    },
     async tasks() {
       if (backend.failWith) throw backend.failWith;
       return backend.list;
@@ -456,11 +470,11 @@ test('attention resolve and retry', async () => {
     const plain = await raiseAttention(dir, { kind: 'connection', summary: 'PostHog is not connected', action: 'Connect it', source: { type: 'system' } });
     const resolved = await post(h.port, '/api/actions/attention', { id: plain.id, action: 'resolve' });
     assert.equal(resolved.status, 200);
-    assert.deepEqual(resolved.json(), { ok: true, resumed: false, message: 'Closed.' });
+    assert.deepEqual(resolved.json(), { ok: true, resumed: false, message: 'Reminder dismissed. Nothing was changed on GitHub.' });
     const after = await readAttention(dir, plain.id);
     assert.equal(after?.status, 'resolved');
     assert.equal(after?.resolution, 'closed by the user on the dashboard');
-    assert.match((await post(h.port, '/api/actions/attention', { id: plain.id, action: 'resolve' })).json().message as string, /already closed/);
+    assert.match((await post(h.port, '/api/actions/attention', { id: plain.id, action: 'resolve' })).json().message as string, /already dismissed/);
 
     const noTask = await post(h.port, '/api/actions/attention', { id: (await raiseAttention(dir, { kind: 'other', summary: 'Renew the domain', action: 'Renew', source: { type: 'system' } })).id, action: 'retry' });
     assert.equal(noTask.status, 409);
@@ -516,6 +530,69 @@ test('GET and HEAD routes are unaffected; other methods get 405 with the right A
     // A trailing slash is not an action route.
     assert.equal((await post(h.port, '/api/actions/task/', { task_key: 'default/42', action: 'retry' })).status, 405);
     assert.equal(h.factoryCalls(), 0);
+  } finally {
+    await h.close();
+  }
+});
+
+test('close_issue closes the task\'s issue without resuming, posts an optional note, and refuses loops and running tasks', async () => {
+  const h = await harness([
+    task('default#42'),
+    task('default#43', { status: 'agent-running', pause_reason: null }),
+    task('default#loop:nightly', { loop_id: 'nightly', issue_number: null }),
+  ]);
+  try {
+    const closed = await post(h.port, '/api/actions/task', { task_key: 'default/42', action: 'close_issue', text: 'done in another PR' });
+    assert.equal(closed.status, 200);
+    assert.equal(closed.json().resumed, false);
+    assert.match(closed.json().message as string, /is closed on GitHub\. Nothing was requeued\.$/);
+    assert.deepEqual(h.backend.closed, ['default#42']);
+    assert.match(h.backend.comments[0]!.text, /^Closed from the Symphony dashboard:\n\ndone in another PR$/);
+    assert.equal(h.backend.resumes.length, 0);
+
+    assert.equal((await post(h.port, '/api/actions/task', { task_key: 'default/43', action: 'close_issue' })).status, 409);
+    assert.equal((await post(h.port, '/api/actions/task', { task_key: 'default/loop/nightly', action: 'close_issue' })).status, 409);
+    h.backend.issueOpen = false;
+    const gone = await post(h.port, '/api/actions/task', { task_key: 'default/42', action: 'close_issue' });
+    assert.equal(gone.status, 409);
+    assert.match(gone.json().error as string, /not an open issue any more/);
+    assert.deepEqual(h.backend.closed, ['default#42']);
+  } finally {
+    await h.close();
+  }
+});
+
+test('a triage reminder can queue or close its issue, which also dismisses the reminder', async () => {
+  const h = await harness([]);
+  const dir = attentionDirFor(h.workflowPath);
+  const raise = (number: number) => raiseAttention(dir, {
+    key: `decision:triage:default#${number}`, kind: 'decision', summary: `default#${number} is p1`, action: 'Reply to queue it',
+    source: { type: 'task', repo_id: 'default', ref: `default#${number}`, url: `https://github.com/mangoappstudio/mdedit/issues/${number}` },
+  });
+  try {
+    const first = await raise(7);
+    const queued = await post(h.port, '/api/actions/attention', { id: first.id, action: 'queue' });
+    assert.equal(queued.status, 200);
+    assert.match(queued.json().message as string, /^default#7 is queued for an agent/);
+    assert.deepEqual(h.backend.queued, ['default#7']);
+    assert.equal((await readAttention(dir, first.id))?.status, 'resolved');
+
+    const second = await raise(8);
+    const closed = await post(h.port, '/api/actions/attention', { id: second.id, action: 'close_issue' });
+    assert.equal(closed.status, 200);
+    assert.deepEqual(h.backend.closed, ['default#8']);
+    assert.equal((await readAttention(dir, second.id))?.status, 'resolved');
+
+    // The issue cannot be queued: say so and keep the reminder.
+    const third = await raise(9);
+    h.backend.issueOpen = false;
+    const refused = await post(h.port, '/api/actions/attention', { id: third.id, action: 'queue' });
+    assert.equal(refused.status, 409);
+    assert.equal((await readAttention(dir, third.id))?.status, 'open');
+
+    // An item that is not about an issue has nothing to queue or close.
+    const plain = await raiseAttention(dir, { kind: 'connection', summary: 'PostHog is not connected', action: 'Connect it', source: { type: 'system' } });
+    assert.equal((await post(h.port, '/api/actions/attention', { id: plain.id, action: 'close_issue' })).status, 409);
   } finally {
     await h.close();
   }

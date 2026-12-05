@@ -15,8 +15,7 @@ import {
   localMidnight,
   stripPauseBlock,
   trimContext,
-  type InboxSubject,
-} from './inbox.js';
+  type InboxSubject, attentionFromStore } from './inbox.js';
 import { loadOverviewState } from './overviewState.js';
 import { resolveDashboardSources } from './sources.js';
 import { createDashboardFixture, fixtureRunState, FIXTURE_NOW } from './testFixtures.js';
@@ -80,20 +79,20 @@ test('overview items carry kind, actions, the agent question and its last messag
 
   const question = byReason('needs_info');
   assert.equal(question.kind, 'question');
-  assert.deepEqual(question.actions, ['reply']);
+  assert.deepEqual(question.actions, ['reply', 'close_issue']);
   assert.deepEqual(question.question, { text: 'Should expired sessions redirect to /login or show a modal?', options: ['Redirect', 'Modal'], reason: 'product decision' });
   assert.equal(question.context, 'I looked at the login flow.\n\n**Two ways forward** with different trade-offs.');
   assert.equal(question.attention_id, null);
 
   const plan = byReason('waiting_human', 'x/11');
   assert.equal(plan.kind, 'plan_approval');
-  assert.deepEqual(plan.actions, ['approve_plan', 'reply']);
+  assert.deepEqual(plan.actions, ['approve_plan', 'reply', 'close_issue']);
   assert.equal(plan.context, '## Plan\n\n1. Do A\n2. Do B');
   assert.equal(plan.question, null);
 
   const failed = byReason('retry_exhausted');
   assert.equal(failed.kind, 'failed');
-  assert.deepEqual(failed.actions, ['retry']);
+  assert.deepEqual(failed.actions, ['retry', 'close_issue']);
   assert.equal(failed.context, null, 'no last message recorded');
 
   // #1 is still running, so its merge block cannot be answered from here.
@@ -118,7 +117,8 @@ test('a needs-info task whose issue is blocked gets no reply action, and an unpa
   const sources = await resolveDashboardSources({ config: fixture.configPath, fresh: true });
   const overview = await loadOverviewState(sources, { now: FIXTURE_NOW });
   const item = overview.attention.find((entry) => entry.task_key === 'x/3' && entry.kind === 'question')!;
-  assert.deepEqual(item.actions, []);
+  // Blocked: no reply, but the issue can still be closed when the work was done elsewhere.
+  assert.deepEqual(item.actions, ['close_issue']);
   assert.equal(item.question, null);
 });
 
@@ -263,4 +263,17 @@ test('pause blocks are stripped, context is trimmed, and bridge task keys conver
   assert.deepEqual(dashboardTaskKey('acme/widget#loop:daily'), { task_key: 'acme/widget/loop/daily', repo_id: 'acme/widget', issue_number: null });
   assert.equal(dashboardTaskKey('x#weird'), null);
   assert.equal(dashboardTaskKey(null), null);
+});
+
+test('a triage reminder from the store offers queue, close and dismiss with dashboard wording', () => {
+  const item = attentionFromStore({
+    id: 'abcdef0123', key: 'decision:triage:mdedit#2024', kind: 'decision', summary: 'mdedit#2024 is priority:p1 but nobody has queued it',
+    action: 'Reply to queue it for an agent, groom it, lower its priority or close it (or say what you want done). Reply "done" to dismiss.',
+    deadline: null, source: { type: 'task', repo_id: 'mdedit', ref: 'mdedit#2024', url: 'https://github.com/mangoappstudio/mdedit/issues/2024' },
+    status: 'open', first_seen: '2026-07-08T10:00:00.000Z', last_seen: '2026-07-08T10:00:00.000Z', count: 1, notified_at: null, resolved_at: null, resolution: null,
+  });
+  assert.deepEqual(item.actions, ['queue', 'close_issue', 'resolve']);
+  assert.equal(item.issue_number, 2024);
+  assert.doesNotMatch(item.required_action ?? '', /Reply/);
+  assert.match(item.required_action ?? '', /queue it for an agent, close it, or dismiss/);
 });

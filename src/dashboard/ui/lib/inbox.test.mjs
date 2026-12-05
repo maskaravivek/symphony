@@ -148,6 +148,16 @@ test('actionButtons for plans, retries, resolve and code review', () => {
   assert.deepEqual([review[0].label, review[0].primary, review[0].disabled], ['Send back with feedback', false, true]);
   assert.deepEqual(actionButtons({ kind: 'handoff', actions: [] }), []);
   assert.equal(acceptsText(['resolve']), false);
+  // Triage reminders: queueing leads; closing and dismissing never do, and closing asks first.
+  const triage = actionButtons({ kind: 'attention', actions: ['queue', 'close_issue', 'resolve'] });
+  assert.deepEqual(triage.map((b) => [b.action, b.label, b.primary]), [['queue', 'Queue for an agent', true], ['close_issue', 'Close issue', false], ['resolve', 'Dismiss', false]]);
+  assert.ok(triage[1].confirm);
+  // A question done elsewhere: Close issue sits beside the reply and carries the typed note.
+  const closable = actionButtons({ kind: 'question', actions: ['reply', 'close_issue'], note: 'fixed in #9' });
+  assert.deepEqual(closable.map((b) => [b.action, b.primary, b.text]), [['reply', true, 'fixed in #9'], ['close_issue', false, 'fixed in #9']]);
+  assert.equal(actionButtons({ kind: 'failed', actions: ['close_issue'] })[0].primary, true);
+  assert.match(afterLine({ kind: 'question', repo_id: 'pantry', issue_number: 311, task_key: 'pantry/311' }, ['reply', 'close_issue']), /resumes.*Close issue closes it on GitHub without requeueing/);
+  assert.match(afterLine({ kind: 'attention', attention_id: 'a' }, ['resolve']), /only removes this reminder.*nothing on GitHub/);
   assert.equal(acceptsText(['retry']), true);
   assert.equal(acceptsText(['retry', 'resolve'], 'attention'), false);
   assert.equal(actionButtons({ kind: 'attention', actions: ['retry'], note: 'ignored' })[0].text, undefined);

@@ -180,6 +180,26 @@ export async function createBridgeBackend(options: { config?: string; workflow?:
       if (task.state.loop_id) return recordLoopInput(entryFor(task).config,task.state.loop_id,task.state.session_id,marker,text);
       return (await entryFor(task).github.upsertStatusComment(task.state.issue_number!, marker, `${marker}\n${text}`)).id;
     },
+    async closeIssue(repoId, number) {
+      const entry = intakeEntry(repoId);
+      // The GitHub client caches issue reads; use a fresh client for each decision.
+      const github = new GithubIssueTrackerClient(entry.config.tracker);
+      const issue = await github.fetchIssueByNumber(number);
+      if (!issue || !entry.config.tracker.active_states.includes(issue.state)) return false;
+      await github.buildWatch().closeIssue(number);
+      return true;
+    },
+    async queueIssue(repoId, number) {
+      const entry = intakeEntry(repoId);
+      const github = new GithubIssueTrackerClient(entry.config.tracker);
+      const issue = await github.fetchIssueByNumber(number);
+      if (!issue || !entry.config.tracker.active_states.includes(issue.state) ||
+          issue.labels.some((label) => ['interactive', 'blocked', 'wontfix', 'agent-running'].includes(label))) return false;
+      await github.transitionLabels(number, {
+        add: ['ready-for-agent', ...entry.config.tracker.required_labels, ...(entry.config.tracker.any_required_labels?.slice(0, 1) ?? [])],
+      });
+      return true;
+    },
     async awaitingHuman(task) {
       const entry = entryFor(task);
       const issue = await new GithubIssueTrackerClient(entry.config.tracker).fetchIssueOrPullRequestByNumber(task.state.issue_number!);

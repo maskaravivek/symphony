@@ -299,9 +299,11 @@ export type InboxKind = 'question' | 'plan_approval' | 'grooming_decision' | 'co
  * `reply`: post the user's text on the issue (or record it for the loop) and requeue the task.
  * `approve_plan`: like reply, and also lets a finished planning run go on to implementation; text is optional.
  * `retry`: requeue a stopped task; text is an optional hint posted first.
- * `resolve`: close an attention store item.
+ * `resolve`: dismiss an attention store item (the reminder only; nothing changes on GitHub).
+ * `close_issue`: close the GitHub issue without requeueing anything; for work that was done elsewhere.
+ * `queue`: label an untriaged issue so an agent picks it up (attention store items about an issue).
  */
-export type InboxAction = 'reply' | 'approve_plan' | 'retry' | 'resolve';
+export type InboxAction = 'reply' | 'approve_plan' | 'retry' | 'resolve' | 'close_issue' | 'queue';
 
 export interface InboxQuestion {
   text: string;
@@ -312,15 +314,16 @@ export interface InboxQuestion {
 /** Body of `POST /api/actions/task`. */
 export interface TaskActionRequest {
   task_key: TaskKey;
-  action: 'reply' | 'approve_plan' | 'retry';
-  /** Required for `reply`; optional for the others. Plain text or markdown, at most 8000 chars. */
+  action: 'reply' | 'approve_plan' | 'retry' | 'close_issue';
+  /** Required for `reply`; optional for the others (for `close_issue` it is posted as a closing note). Plain text or markdown, at most 8000 chars. */
   text?: string;
 }
 
 /** Body of `POST /api/actions/attention`. */
 export interface AttentionActionRequest {
   id: string;
-  action: 'resolve' | 'retry';
+  /** `queue` and `close_issue` act on the GitHub issue the item is about, then dismiss the item. */
+  action: 'resolve' | 'retry' | 'queue' | 'close_issue';
 }
 
 /** Answer of both action routes. Errors use `ApiError` with a 4xx/5xx status instead. */

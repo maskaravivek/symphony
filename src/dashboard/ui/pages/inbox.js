@@ -113,6 +113,7 @@ export function createInboxPage(ctx) {
       render();
       return;
     }
+    if (button.confirm && !window.confirm(button.confirm)) return;
     const useAttention = inboxKind(item) === 'attention' || button.action === 'resolve';
     if (!useAttention && !item.task_key) {
       results.set(entry.id, { ...base, status: 'error', error: new Error('This item has no task to act on.') });
@@ -124,7 +125,7 @@ export function createInboxPage(ctx) {
     const mock = () => mockActionMessage(entry, button.action, button.text);
     try {
       const res = useAttention
-        ? await postAction('/api/actions/attention', { id: item.attention_id ?? item.id, action: button.action === 'resolve' ? 'resolve' : 'retry' }, { mock })
+        ? await postAction('/api/actions/attention', { id: item.attention_id ?? item.id, action: button.action }, { mock })
         : await postAction('/api/actions/task', { task_key: item.task_key, action: button.action, ...(button.text ? { text: button.text } : {}) }, { mock });
       results.set(entry.id, { ...base, status: 'done', message: res.message, resumed: res.resumed, snapshot: entry, at: Date.now() });
       if (isMockMode()) handled.add(item.id);

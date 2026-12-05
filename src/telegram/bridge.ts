@@ -44,6 +44,10 @@ export interface BridgeBackend {
   chiefOfStaffRepos?(): Promise<import('../chiefOfStaff/workspace.js').ChiefOfStaffRepo[]>;
   // Must be idempotent by marker. Never pass arbitrary Telegram text to a shell.
   comment(task: BridgeTask, marker: string, text: string): Promise<number>;
+  /** Closes a GitHub issue as completed. False when it does not exist or is not an open issue. */
+  closeIssue?(repoId: string, number: number): Promise<boolean>;
+  /** Labels an open issue so the orchestrator picks it up. False when it is closed, missing or excluded by its labels. */
+  queueIssue?(repoId: string, number: number): Promise<boolean>;
   // Recheck GitHub state and labels before changing lifecycle labels.
   resume(task: BridgeTask, options?: { approvePlan?: boolean; handoff?: boolean }): Promise<boolean>;
 }

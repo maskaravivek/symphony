@@ -292,9 +292,16 @@ export function actionButtons({ kind, actions = [], options = [], picked = null,
     buttons.push({ action: 'reply', label, disabled: !text, text: text || undefined });
   }
   if (has('retry')) buttons.push({ action: 'retry', label: typed ? 'Retry with this hint' : 'Retry', disabled: false, text: text || undefined });
-  if (has('resolve')) buttons.push({ action: 'resolve', label: 'Mark done', disabled: false, text: undefined });
+  if (has('queue')) buttons.push({ action: 'queue', label: 'Queue for an agent', disabled: false, text: undefined });
+  // Closing asks first (see `confirm`): it changes GitHub and nothing here undoes it.
+  if (has('close_issue')) {
+    buttons.push({ action: 'close_issue', label: 'Close issue', disabled: false, text: kind === 'attention' ? undefined : String(note ?? '').trim() || undefined, confirm: 'Close this issue on GitHub? Nothing will be requeued.' });
+  }
+  if (has('resolve')) buttons.push({ action: 'resolve', label: 'Dismiss', disabled: false, text: undefined });
   // A code review's primary action is reviewing on GitHub; dashboard buttons stay secondary.
-  buttons.forEach((b, i) => { b.primary = i === 0 && kind !== 'code_review'; });
+  // Closing and dismissing are never the highlighted choice when something else is offered.
+  const lead = buttons.find((b) => b.action !== 'close_issue' && b.action !== 'resolve') ?? buttons[0];
+  buttons.forEach((b) => { b.primary = b === lead && kind !== 'code_review'; });
   return buttons;
 }
 
@@ -318,6 +325,9 @@ export function afterLine(item, actions = []) {
   const ref = itemRef(item);
   const loop = item?.task_key && splitTaskKey(item.task_key)?.loopId;
   const kind = inboxKind(item);
+  const close = actions.includes('close_issue') ? ' Close issue closes it on GitHub without requeueing anything, for work already done elsewhere.' : '';
+  if (kind === 'attention' && actions.includes('queue')) return `Queue for an agent labels ${ref} so Symphony picks it up at the next poll. Close issue closes it on GitHub. Dismiss only removes this reminder, here and on Telegram; the issue stays as it is.`;
+  if (close) return afterLine(item, actions.filter((a) => a !== 'close_issue')) + close;
   if (actions.includes('approve_plan')) return `Approving posts your note, if any, on ${ref} and the agent starts implementing in the same workspace. Sending feedback asks for a revised plan instead.`;
   if (actions.includes('reply') && kind === 'code_review') return `Approving and merging happen on GitHub. Sending back posts your feedback on ${ref} and starts another round.`;
   if (actions.includes('reply')) {
@@ -325,9 +335,9 @@ export function afterLine(item, actions = []) {
       ? `Your answer is recorded for the ${loop} loop and it resumes in the same workspace.`
       : `Your answer is posted as a comment on ${ref} and the agent resumes in the same workspace.`;
   }
-  if (actions.includes('retry') && item?.attention_id && kind === 'attention') return 'Retry asks Symphony to try this again. Mark done removes it from the inbox.';
+  if (actions.includes('retry') && item?.attention_id && kind === 'attention') return 'Retry asks Symphony to try this again. Dismiss only removes this reminder, here and on Telegram.';
   if (actions.includes('retry')) return `A retry posts your hint, if any, on ${ref} and gives the agent another attempt.`;
-  if (actions.includes('resolve')) return 'Mark done closes this item here and wherever else it was sent.';
+  if (actions.includes('resolve')) return 'Dismiss only removes this reminder, here and on Telegram. It changes nothing on GitHub, so do what it asks first.';
   switch (kind) {
     case 'code_review': return 'Approving, merging and review comments happen on GitHub.';
     case 'handoff': return 'This was handed to you to continue outside the dashboard. Pick it up on GitHub or in the workspace.';
@@ -345,7 +355,9 @@ export function mockActionMessage(entry, action, text) {
     case 'reply': return `Answer posted on ${ref}. The agent will resume at the next poll.`;
     case 'approve_plan': return `Plan approved on ${ref}${text ? ' with your note' : ''}. Implementation starts at the next poll.`;
     case 'retry': return `${text ? 'Hint posted and r' : 'R'}etry queued for ${ref}. It runs at the next poll.`;
-    case 'resolve': return 'Marked done. It is gone from the inbox.';
+    case 'resolve': return 'Reminder dismissed. Nothing was changed on GitHub.';
+    case 'queue': return `${ref} is queued for an agent; it starts at the next poll. This reminder is dismissed.`;
+    case 'close_issue': return `${ref} is closed on GitHub. Nothing was requeued.`;
     default: return 'Done.';
   }
 }

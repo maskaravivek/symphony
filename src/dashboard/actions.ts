@@ -16,7 +16,7 @@ import { requiredAction } from '../telegram/notifications.js';
 export const MAX_ACTION_TEXT_CHARS = 8000;
 
 /** The part of the bridge backend the dashboard uses. Tests inject a fake. */
-export type DashboardActionBackend = Pick<BridgeBackend, 'tasks' | 'comment' | 'resume' | 'awaitingHuman'>;
+export type DashboardActionBackend = Pick<BridgeBackend, 'tasks' | 'comment' | 'resume' | 'awaitingHuman' | 'closeIssue' | 'queueIssue'>;
 
 export class DashboardActionError extends Error {
   constructor(readonly status: 400 | 404 | 409, message: string) {
@@ -107,6 +107,14 @@ function repoOfBridgeKey(key: string): string | null {
   return index > 0 ? key.slice(0, index) : null;
 }
 
+/** The GitHub issue an attention item is about: `source.ref` is `<repo_id>#<n>` and `source.url` an issue URL. */
+export function attentionIssue(item: { source: { repo_id?: string | null; ref?: string | null; url?: string | null } }): { repoId: string; number: number } | null {
+  const ref = /^(.+)#([1-9]\d*)$/.exec(item.source.ref ?? '');
+  if (!ref || !/\/issues\/\d+\/?$/.test(item.source.url ?? '')) return null;
+  const repoId = item.source.repo_id ?? ref[1]!;
+  return repoId === ref[1] ? { repoId, number: Number(ref[2]) } : null;
+}
+
 function parseText(raw: unknown, required: boolean): string | null {
   if (raw === undefined || raw === null) {
     if (required) throw new DashboardActionError(400, 'text is required for a reply');
@@ -126,8 +134,8 @@ export function parseTaskActionRequest(body: unknown): { task_key: string; actio
   if (!isRecord(body)) throw new DashboardActionError(400, 'request body must be a JSON object');
   const { task_key: taskKey, action } = body;
   if (typeof taskKey !== 'string' || !taskKey || taskKey.length > 300) throw new DashboardActionError(400, 'task_key must be a non-empty string');
-  if (action !== 'reply' && action !== 'approve_plan' && action !== 'retry') {
-    throw new DashboardActionError(400, 'action must be one of reply, approve_plan, retry');
+  if (action !== 'reply' && action !== 'approve_plan' && action !== 'retry' && action !== 'close_issue') {
+    throw new DashboardActionError(400, 'action must be one of reply, approve_plan, retry, close_issue');
   }
   return { task_key: taskKey, action, text: parseText(body.text, action === 'reply') };
 }
@@ -136,7 +144,9 @@ export function parseAttentionActionRequest(body: unknown): AttentionActionReque
   if (!isRecord(body)) throw new DashboardActionError(400, 'request body must be a JSON object');
   const { id, action } = body;
   if (typeof id !== 'string' || !id.trim() || id.length > 300) throw new DashboardActionError(400, 'id must be a non-empty string');
-  if (action !== 'resolve' && action !== 'retry') throw new DashboardActionError(400, 'action must be one of resolve, retry');
+  if (action !== 'resolve' && action !== 'retry' && action !== 'queue' && action !== 'close_issue') {
+    throw new DashboardActionError(400, 'action must be one of resolve, retry, queue, close_issue');
+  }
   return { id, action };
 }
 
@@ -235,6 +245,20 @@ export function createDashboardActions(options: DashboardActionsOptions): Dashbo
       const backend = await options.backend();
       const task = await findTask(backend, parsed.bridgeKey);
       if (!task) throw new DashboardActionError(404, 'Task not found.');
+      if (request.action === 'close_issue') {
+        const number = task.state.issue_number;
+        if (task.state.loop_id || number === null) throw new DashboardActionError(409, 'There is no GitHub issue to close for this item.');
+        if (busy(task)) throw new DashboardActionError(409, 'The agent is running on this task right now. Close it when the run has finished.');
+        if (!backend.closeIssue) throw new DashboardActionError(409, 'Closing issues is not available here.');
+        if (request.text !== null) {
+          await backend.comment(task, `<!-- symphony-dashboard:${randomUUID()} -->`, `Closed from the Symphony dashboard:\n\n${request.text}`);
+        }
+        if (!(await backend.closeIssue(parsed.repoId, number))) {
+          throw new DashboardActionError(409, `${label(task)} is not an open issue any more. Refresh to see its current state.`);
+        }
+        options.onChange?.(parsed.repoId);
+        return { ok: true, resumed: false, message: `${label(task)} is closed on GitHub. Nothing was requeued.` };
+      }
       // Mid-run, like the bridge: save the text now and requeue once this run has ended. The running
       // agent has not seen it; `flushPending` checks whether a later run picked it up by itself.
       if (busy(task)) {
@@ -285,10 +309,34 @@ export function createDashboardActions(options: DashboardActionsOptions): Dashbo
       const item = await readAttention(options.attentionDir, request.id);
       if (!item) throw new DashboardActionError(404, 'Attention item not found.');
       if (request.action === 'resolve') {
-        if (item.status === 'resolved') return { ok: true, resumed: false, message: 'This item was already closed.' };
+        if (item.status === 'resolved') return { ok: true, resumed: false, message: 'This reminder was already dismissed.' };
         await resolveAttention(options.attentionDir, item.id, 'closed by the user on the dashboard');
         options.onChange?.(item.source.repo_id ?? null);
-        return { ok: true, resumed: false, message: 'Closed.' };
+        return { ok: true, resumed: false, message: 'Reminder dismissed. Nothing was changed on GitHub.' };
+      }
+      if (request.action === 'queue' || request.action === 'close_issue') {
+        const issue = attentionIssue(item);
+        if (!issue) throw new DashboardActionError(409, 'This item is not about a GitHub issue.');
+        const backend = await options.backend();
+        const run = request.action === 'queue' ? backend.queueIssue : backend.closeIssue;
+        if (!run) throw new DashboardActionError(409, 'That action is not available here.');
+        const name = `${issue.repoId}#${issue.number}`;
+        if (!(await run.call(backend, issue.repoId, issue.number))) {
+          throw new DashboardActionError(409, request.action === 'queue'
+            ? `${name} could not be queued: it is closed, blocked or already running. Open it on GitHub to check.`
+            : `${name} is not an open issue any more. Dismiss this reminder instead.`);
+        }
+        if (item.status === 'open') {
+          await resolveAttention(options.attentionDir, item.id, request.action === 'queue' ? 'queued for an agent from the dashboard' : 'issue closed from the dashboard');
+        }
+        options.onChange?.(issue.repoId);
+        return {
+          ok: true,
+          resumed: request.action === 'queue',
+          message: request.action === 'queue'
+            ? `${name} is queued for an agent; it starts at the next poll. This reminder is dismissed.`
+            : `${name} is closed on GitHub. This reminder is dismissed.`,
+        };
       }
       const taskKey = item.source.task_key;
       if (!taskKey) throw new DashboardActionError(409, 'There is nothing to rerun for this item. Close it once you have handled it.');

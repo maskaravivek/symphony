@@ -10,7 +10,7 @@ import {
   actionButtons, acceptsText, noteLabels, afterLine, leadLabel, githubUrl, hasOptions, taskItemRef,
 } from '../lib/inbox.js';
 
-const KNOWN_ACTIONS = ['reply', 'approve_plan', 'retry', 'resolve'];
+const KNOWN_ACTIONS = ['reply', 'approve_plan', 'retry', 'resolve', 'close_issue', 'queue'];
 export const MAX_TEXT = 8000;
 
 function kindTag(t) {

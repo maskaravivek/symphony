@@ -22,7 +22,7 @@
     "running": 3,
     "queued": 9,
     "retrying": 2,
-    "attention": 17,
+    "attention": 18,
     "attention_bad": 4
   },
   "attention": [
@@ -51,7 +51,8 @@
       },
       "context": "The import works both ways and **both have tests**. Merging needs a unique index on `upc`, so I stopped before writing the migration.\n\n- Merge by UPC: a repeat scan raises the quantity; adds a migration.\n- New rows: no migration; duplicates are possible.",
       "actions": [
-        "reply"
+        "reply",
+        "close_issue"
       ],
       "attention_id": null,
       "required_action": null,
@@ -79,7 +80,8 @@
       },
       "context": "Projects created before March have no slug. Everything else is done; the file name is the last open point.",
       "actions": [
-        "reply"
+        "reply",
+        "close_issue"
       ],
       "attention_id": null,
       "required_action": null,
@@ -104,7 +106,8 @@
       "context": "Nothing is written yet. The plan is posted on the issue and touches **sync**, **storage** and the **export path**.\n\n1. Add the CRDT document model behind a flag.\n2. Convert old documents on first open (one-way).\n3. Remove the three-way merge.\n4. Ship as 4 stacked pull requests.",
       "actions": [
         "approve_plan",
-        "reply"
+        "reply",
+        "close_issue"
       ],
       "attention_id": null,
       "required_action": null,
@@ -135,7 +138,8 @@
       },
       "context": "The schedule model is self-contained and testable on its own. The UI depends on it but is larger.",
       "actions": [
-        "reply"
+        "reply",
+        "close_issue"
       ],
       "attention_id": null,
       "required_action": null,
@@ -290,6 +294,32 @@
       "telegram_notified_at": null
     },
     {
+      "id": "attention:att_91bd",
+      "reason": "waiting_human",
+      "level": "warn",
+      "repo_id": "mdedit",
+      "task_key": null,
+      "title": "mdedit#2024 is priority:p1 but nobody has queued it for an agent: Clerk import review alarm has no notification",
+      "detail": "Decide what happens to this issue: queue it for an agent, close it, or dismiss this reminder and handle it on GitHub.",
+      "issue_number": 2024,
+      "issue_url": "https://github.com/mangoappstudio/mdedit/issues/2024",
+      "pr_number": null,
+      "pr_url": null,
+      "workspace_path": null,
+      "since": "2026-11-10T02:00:00.000Z",
+      "kind": "attention",
+      "question": null,
+      "context": null,
+      "actions": [
+        "queue",
+        "close_issue",
+        "resolve"
+      ],
+      "attention_id": "att_91bd",
+      "required_action": "Decide what happens to this issue: queue it for an agent, close it, or dismiss this reminder and handle it on GitHub.",
+      "telegram_notified_at": "2026-11-10T02:00:30.000Z"
+    },
+    {
       "id": "retry_exhausted:mdedit/1144",
       "reason": "retry_exhausted",
       "level": "bad",
@@ -307,7 +337,8 @@
       "question": null,
       "context": "`src/export/pdf.test.ts` expects 4 embedded images and gets 0. The agent's last note says the image loader runs after the PDF is already serialized.",
       "actions": [
-        "retry"
+        "retry",
+        "close_issue"
       ],
       "attention_id": null,
       "required_action": null,

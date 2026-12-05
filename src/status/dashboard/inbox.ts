@@ -207,7 +207,12 @@ export async function enrichAttention(items: AttentionItem[], locals: RepoLocalS
     const subject = (item.task_key ? subjects.get(item.task_key) : undefined) ?? EMPTY_SUBJECT;
     const { kind, actions } = inboxKindAndActions(item, subject);
     item.kind = kind;
-    item.actions = actions;
+    // Work done elsewhere: let the user close the issue instead of answering. Not for loops, pull
+    // requests or a run in progress.
+    const stopped = subject.task !== null && ['paused', 'completed', 'failed'].includes(subject.task.status);
+    item.actions = CLOSABLE_KINDS.has(kind) && stopped && subject.task?.kind === 'issue' && item.issue_number !== null
+      ? [...actions, 'close_issue']
+      : actions;
     item.question = null;
     item.context = null;
     item.attention_id = null;
@@ -253,8 +258,16 @@ const STORE_LEVEL: Record<StoreAttentionItem['kind'], HealthLevel> = {
   other: 'warn',
 };
 
+const CLOSABLE_KINDS = new Set<InboxKind>(['question', 'plan_approval', 'grooming_decision', 'failed']);
+
+/** The store words its request for Telegram ("Reply to queue it…"); the dashboard has buttons instead. */
+const TRIAGE_KEY = /^decision:triage:/;
+const TRIAGE_ACTION = 'Decide what happens to this issue: queue it for an agent, close it, or dismiss this reminder and handle it on GitHub.';
+
 export function attentionFromStore(entry: StoreAttentionItem): AttentionItem {
   const task = dashboardTaskKey(entry.source.task_key);
+  const ref = /^(.+)#([1-9]\d*)$/.exec(entry.source.ref ?? '');
+  const triage = TRIAGE_KEY.test(entry.key) && ref !== null && /\/issues\/\d+\/?$/.test(entry.source.url ?? '');
   const url = entry.source.url ?? null;
   const isPr = url !== null && /\/pull\/\d+\/?$/.test(url);
   const isIssue = url !== null && /\/issues\/\d+\/?$/.test(url);
@@ -266,8 +279,8 @@ export function attentionFromStore(entry: StoreAttentionItem): AttentionItem {
     repo_id: entry.source.repo_id ?? task?.repo_id ?? null,
     task_key: task?.task_key ?? null,
     title: entry.summary,
-    detail: entry.action || null,
-    issue_number: task?.issue_number ?? null,
+    detail: triage ? TRIAGE_ACTION : entry.action || null,
+    issue_number: task?.issue_number ?? (triage ? Number(ref![2]) : null),
     issue_url: isIssue ? url : null,
     pr_number: null,
     pr_url: isPr ? url : null,
@@ -276,9 +289,9 @@ export function attentionFromStore(entry: StoreAttentionItem): AttentionItem {
     kind: 'attention',
     question: null,
     context: null,
-    actions: task ? ['resolve', 'retry'] : ['resolve'],
+    actions: triage ? ['queue', 'close_issue', 'resolve'] : task ? ['resolve', 'retry'] : ['resolve'],
     attention_id: entry.id,
-    required_action: entry.action || null,
+    required_action: triage ? TRIAGE_ACTION : entry.action || null,
     telegram_notified_at: entry.notified_at,
   };
 }
