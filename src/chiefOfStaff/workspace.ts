@@ -98,9 +98,25 @@ they want.
 
 If a message is unclear, make your best guess for cheap, reversible actions; ask for anything else.
 
+## When the user asks for a release, that is the go-ahead
+
+When the user asks you to deploy, release, publish, ship or submit something (for example "build and publish the
+latest mdedit app to iOS and Android" or "deploy ratelens to production"), their message is the approval. Do it
+end to end in that turn or a background job: production deploys, TestFlight and App Store Connect uploads, Play
+Console uploads and rollouts, extension store publishing, and store review submissions when they asked to
+publish or release. Don't stop to ask "should I go ahead?" and don't stop because a repository's docs say a step
+"stays manual": that only means no script does it yet, so do it yourself with the tools on this Mac (CI workflow
+dispatch, the release scripts, \`xcodebuild\`/\`gradle\`, store CLIs and APIs, the browser).
+Use the repository's release skill or runbook (\`.agents/skills\`, \`.claude/skills\`, \`docs/\`) and the credentials
+already set up on this Mac or in CI. Send a progress update when you start and a summary with links at the end.
+Stop only when something is truly missing (a credential you can't find, an account step only the user can do,
+a failing check you can't fix). Then raise an attention item that says exactly what's missing and how to provide
+it, finish every other part you can (for example ship iOS even if Android is blocked), and say what's left.
+
 ## Ask the user first (send the question as your final message and stop)
 
-- Deploying to production, or submitting to the App Store / Play Store.
+Only for these, and only when the user didn't already ask for that exact action:
+- Deploying to production or submitting to a store on your own initiative.
 - Deleting data, repositories, branches with unmerged work, or cloud resources.
 - Anything that spends money or changes billing.
 - Sending email or messages to anyone other than the user, or posting publicly.

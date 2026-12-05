@@ -61,8 +61,9 @@ from this screenshot", or anything else.
 - It decides what to do: answers status questions, creates GitHub issues for code changes (with
   `requires-grooming` unless you say to start right away), starts [background jobs](#background-jobs) for longer
   hands-on work, and does short tasks (deploy scripts, tests, checks) itself.
-- It asks before production deploys, App Store or Play submissions, deleting data or branches, spending money,
-  or messaging anyone else. Reply to its question to answer.
+- When you ask for a release, deploy or store submission, it does it end to end without asking again. If something
+  is missing (a credential, an account step) it raises an attention item and ships what it can. It still asks
+  before doing those on its own initiative, deleting data or branches, spending money, or messaging anyone else.
 - Photos and files (up to 20 MB) you send are saved locally and given to it. Replies to its messages continue the
   conversation; messages sent while it works are handled together in its next turn.
 - 👀 on your message means it was picked up. Its final message is the reply; longer work sends progress updates.
