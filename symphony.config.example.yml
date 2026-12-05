@@ -5,6 +5,9 @@ polling:
 # A repo's WORKFLOW.md can override it with its own build_watch section.
 build_watch:
   enabled: true
+# Sends open issues with one of the top two priority labels that nobody has queued for an agent to Telegram.
+triage_alerts:
+  enabled: true
 repository_sync:
   enabled: true
   interval_ms: 43200000 # 12 hours

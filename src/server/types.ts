@@ -20,6 +20,8 @@ export interface ServerConfig {
   repository_sync: { enabled: boolean; interval_ms: number };
   /** Turns the daily build watcher on for every repository whose WORKFLOW.md doesn't configure build_watch. */
   build_watch: { enabled: boolean };
+  /** Sends high-priority issues nobody has queued for an agent to Telegram. */
+  triage_alerts: { enabled: boolean };
   agent: ServerAgentConfig;
   repos: ServerRepoConfig[];
   chief_of_staff: ChiefOfStaffConfig;

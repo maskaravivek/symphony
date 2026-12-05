@@ -852,6 +852,8 @@ export class GithubIssueTrackerClient implements IssueTrackerClient {
         const issues = await this.fetchAllPages<GithubIssuePayload>(url.toString());
         return issues.filter((issue) => !issue.pull_request && typeof issue.number === 'number').map((issue) => ({
           number: issue.number!, title: issue.title ?? '', body: issue.body ?? '', url: issue.html_url ?? '',
+          labels: (issue.labels ?? []).map((label) => (typeof label === 'string' ? label : label?.name ?? '').trim().toLowerCase()).filter(Boolean),
+          created_at: issue.created_at ?? null,
         }));
       },
       createIssue: async (title, body, labels) => {

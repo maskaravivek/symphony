@@ -117,6 +117,14 @@ Reply "done" when it's handled, or reply with a question.
   `symphony attention list`, `symphony attention resolve <id>`, and
   `symphony attention raise --kind <kind> --topic <name> --summary "..." --action "..."`.
 
+### Untriaged high-priority issues
+
+With `triage_alerts.enabled: true` in `symphony.config.yml`, Symphony checks every 15 minutes for open issues with one
+of a repository's top two priority labels (p0/p1, or urgent/high) that aren't queued for an agent, running, paused
+with a question, in grooming, blocked or closed out. Each is sent once, 30 minutes after it was filed, so loops,
+grooming and people get a chance to label it first. Reply "queue it" or "groom it" and the chief of staff labels the
+issue; reply "done" to dismiss. The item closes on its own once the issue is queued, closed or lowered in priority.
+
 ## Background jobs
 
 A job is one-off agent work in a fresh checkout of a repository, without a GitHub issue: reproduce a bug, test

@@ -25,6 +25,7 @@ test('normalizes a multi-repo server config', () => {
   assert.equal(config.repos[1]?.enabled, false);
   assert.deepEqual(config.repository_sync, { enabled: false, interval_ms: 43_200_000 });
   assert.deepEqual(config.build_watch, { enabled: false });
+  assert.deepEqual(config.triage_alerts, { enabled: false });
 });
 
 test('loads the opt-in twelve-hour repository sync and rejects invalid intervals', () => {

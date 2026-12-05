@@ -65,7 +65,7 @@ export interface WorkflowRun {
 
 export interface FailedJob { name: string; steps: string[]; annotations: string[] }
 
-export interface WatchIssue { number: number; title: string; body: string; url: string }
+export interface WatchIssue { number: number; title: string; body: string; url: string; labels?: string[]; created_at?: string | null }
 
 export interface BuildWatchGithub {
   readonly repository: string;

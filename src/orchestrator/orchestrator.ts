@@ -53,6 +53,7 @@ import { pruneSessionArtifacts, sessionArtifactDirectory } from '../artifacts/se
 import { writeRepoHeartbeat } from '../status/heartbeat.js';
 import { ATTENTION_PROTOCOL, parseAttentionBlocks, raiseAttention, resolveAttention, type AttentionSource, type RaiseAttentionInput } from '../attention/attention.js';
 import type { RepoHeartbeat } from '../status/dashboardTypes.js';
+import { HANDLED_LABELS, TRIAGE_ALERT_INTERVAL_MS, readTriageAlertsState, runTriageAlerts, triageAlertsStatePath, writeTriageAlertsState } from '../triageAlerts/triageAlerts.js';
 import { BUILD_WATCH_DEFAULTS, buildWatchDue, buildWatchStatePath, defaultPriorityLabel, readBuildWatchState, runBuildWatch, writeBuildWatchState } from '../buildWatch/buildWatch.js';
 
 interface DispatchCapacity {
@@ -123,6 +124,8 @@ export interface OrchestratorOptions {
   attentionDir?: string | null;
   /** Server-wide default for repositories whose WORKFLOW.md has no build_watch section. */
   buildWatchByDefault?: boolean;
+  /** Send untriaged high-priority issues to Telegram (see src/triageAlerts). */
+  triageAlerts?: boolean;
 }
 
 interface RetryEntry {
@@ -765,6 +768,8 @@ export class Orchestrator {
   private recoveringFinalizations = new Set<string>();
   private attentionDir: string | null;
   private buildWatchByDefault: boolean;
+  private triageAlerts: boolean;
+  private lastTriageAlertsAt = 0;
   private consecutiveWorkflowLoadFailures = 0;
 
   private stopped = false;
@@ -777,6 +782,7 @@ export class Orchestrator {
     this.maxConcurrentAgentsOverride = options.maxConcurrentAgents ?? null;
     this.attentionDir = options.attentionDir ?? null;
     this.buildWatchByDefault = options.buildWatchByDefault ?? false;
+    this.triageAlerts = options.triageAlerts ?? false;
   }
 
   /** Raises "needs your attention" items; never lets the attention store break a run. */
@@ -795,6 +801,30 @@ export class Orchestrator {
     try {
       if (await resolveAttention(this.attentionDir, key, resolution)) log('info', 'attention_resolved', { event: 'attention_resolved', repo_id: this.repoId ?? undefined, attention_key: key });
     } catch { /* best effort */ }
+  }
+
+  /** Every 15 minutes, sends open p0/p1 issues that nobody has queued for an agent to Telegram (see src/triageAlerts). */
+  private async runTriageAlertsIfDue(config: WorkflowConfig, trackerClient: GithubIssueTrackerClient): Promise<void> {
+    if (!this.triageAlerts || !this.attentionDir || Date.now() - this.lastTriageAlertsAt < TRIAGE_ALERT_INTERVAL_MS) return;
+    this.lastTriageAlertsAt = Date.now();
+    const repoId = this.repoId ?? config.tracker.repo;
+    const statePath = triageAlertsStatePath(config.workspace.root);
+    const state = await readTriageAlertsState(statePath);
+    try {
+      const result = await runTriageAlerts({
+        github: trackerClient.buildWatch(), repoId, state, priorityLabels: config.tracker.priority_labels,
+        handledLabels: [...HANDLED_LABELS, ...config.tracker.required_labels, ...(config.tracker.any_required_labels ?? [])],
+        raiseAttention: (input) => this.raiseAttentionItem(input),
+        resolveAttention: (key, resolution) => this.resolveAttentionItem(key, resolution),
+      });
+      await writeTriageAlertsState(statePath, state);
+      if (result.raised.length || result.resolved.length) {
+        log('info', 'triage_alerts_checked', { event: 'triage_alerts_checked', repo_id: repoId, raised: result.raised.join(', ') || undefined, resolved: result.resolved.join(', ') || undefined } as LogFields);
+      }
+    } catch (err) {
+      if (this.handleGithubRateLimit(config, err, 'triage_alerts_rate_limited')) return;
+      log('warn', 'triage_alerts_failed', { event: 'triage_alerts_failed', repo_id: repoId, error: err instanceof Error ? err.message : String(err) } as LogFields);
+    }
   }
 
   /** Once a day, files ready-for-agent issues for failing builds on the default branch (see src/buildWatch). */
@@ -912,6 +942,10 @@ export class Orchestrator {
 
   getRepoId(): string | null {
     return this.repoId;
+  }
+
+  setTriageAlerts(value: boolean): void {
+    this.triageAlerts = value;
   }
 
   setBuildWatchByDefault(value: boolean): void {
@@ -1122,6 +1156,7 @@ export class Orchestrator {
       await this.dispatchPullRequestReviews(config, trackerClient, workspaceManager, capacity);
       await this.dispatchScheduledLoops(config, capacity);
       await this.runBuildWatchIfDue(config, trackerClient);
+      await this.runTriageAlertsIfDue(config, trackerClient);
 
       let candidates: Issue[];
       let groomingCandidates: Issue[];

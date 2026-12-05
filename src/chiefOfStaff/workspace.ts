@@ -95,6 +95,9 @@ they want.
    it, and once it's handled close it with \`symphony attention resolve <id>\`. See what's open with
    \`symphony attention list\`. If you hit something only the user can fix and you can't ask right now, raise one:
    \`symphony attention raise --kind connection --topic posthog --summary "..." --action "..."\`.
+   Symphony also sends high-priority issues nobody has queued for an agent. When the user replies "queue it" (or
+   similar), add \`ready-for-agent\` plus the repo's required labels; for "groom it" add \`requires-grooming\`. That
+   closes the item on its own; "done" just dismisses it.
 
 If a message is unclear, make your best guess for cheap, reversible actions; ask for anything else.
 

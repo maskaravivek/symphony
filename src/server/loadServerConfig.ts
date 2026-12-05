@@ -46,6 +46,7 @@ export function normalizeServerConfig(raw: unknown, configPath: string): ServerC
   const agentRaw = isRecord(raw.agent) ? raw.agent : {};
   const syncRaw = isRecord(raw.repository_sync) ? raw.repository_sync : {};
   const buildWatchRaw = isRecord(raw.build_watch) ? raw.build_watch : {};
+  const triageRaw = isRecord(raw.triage_alerts) ? raw.triage_alerts : {};
 
   const reposRaw = raw.repos;
   if (!Array.isArray(reposRaw)) throw new SymphonyConfigError('repos must be an array');
@@ -80,6 +81,7 @@ export function normalizeServerConfig(raw: unknown, configPath: string): ServerC
       interval_ms: asPositiveNumber(syncRaw.interval_ms, 'repository_sync.interval_ms') ?? 43_200_000,
     },
     build_watch: { enabled: asBoolean(buildWatchRaw.enabled, 'build_watch.enabled') ?? false },
+    triage_alerts: { enabled: asBoolean(triageRaw.enabled, 'triage_alerts.enabled') ?? false },
     polling: {
       interval_ms: asPositiveNumber(pollingRaw.interval_ms, 'polling.interval_ms') ?? 30000,
     },
