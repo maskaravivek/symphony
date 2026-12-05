@@ -36,4 +36,5 @@ test('a loop is described by its description, else the first sentence of its pro
   assert.equal(loopDescription({ prompt: 'Read the guide,\n then file one issue. Do not edit code.' }), 'Read the guide, then file one issue.');
   assert.equal(loopDescription({ prompt: 'no full stop here' }), 'no full stop here');
   assert.equal(loopDescription({ prompt: `${'word '.repeat(80)}.` }).length, 180);
+  assert.equal(loopDescription({ description: 'x'.repeat(260), prompt: 'p' }).length, 260);
 });

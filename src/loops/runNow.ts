@@ -49,6 +49,10 @@ export function runNowMessage(result: RunNowResult, id: string): string {
 
 /** What a loop does, for people: its own description, else the first sentence of its prompt. */
 export function loopDescription(loop: Pick<ScheduledLoopConfig, 'description' | 'prompt'>, limit = 180): string {
-  const text = (loop.description ?? '').trim() || (loop.prompt.replace(/\s+/g, ' ').trim().match(/^.*?[.!?](?=\s|$)/)?.[0] ?? loop.prompt.replace(/\s+/g, ' ').trim());
+  // A written description is shown whole; only the prompt fallback is cut to a line.
+  const written = (loop.description ?? '').replace(/\s+/g, ' ').trim();
+  if (written) return written;
+  const prompt = loop.prompt.replace(/\s+/g, ' ').trim();
+  const text = prompt.match(/^.*?[.!?](?=\s|$)/)?.[0] ?? prompt;
   return text.length > limit ? `${text.slice(0, limit - 1).trimEnd()}…` : text;
 }
