@@ -3,7 +3,7 @@
 
 import { h, sr, ui, disclosure, timeEl, elapsedEl, requestRender } from './dom.js';
 import {
-  levelMeta, lifecycleMeta, runStatusMeta, attentionLabel, attentionTitle, flagLabel, humanize,
+  levelMeta, lifecycleMeta, runStatusMeta, attentionLabel, attentionTitle, humanize,
   sortRows, prettyJson, LEVEL_RANK, truncate, splitReason, absTime, agentLabel, taskRef, plural,
 } from './format.js';
 import { repoHref, taskHref, splitTaskKey } from './router.js';
@@ -89,19 +89,6 @@ export function chip(text, { title, className } = {}) {
   return h('span.chip', { title, class: className }, text);
 }
 
-/** Short, comma-free summary of repo flags: "Rate limited · Deferred ×3". */
-export function flagSummary(flags, { max = 3 } = {}) {
-  const list = flags ?? [];
-  if (!list.length) return null;
-  const shown = list.slice(0, max).map((f) => {
-    const meta = levelMeta(f.level);
-    const count = f.count != null && f.count > 1 ? ` ×${f.count}` : '';
-    return h('span.flag', { class: `tone-${LEVEL_TONE[f.level] ?? 'neutral'}`, title: f.message }, h('span.flag-glyph', { 'aria-hidden': 'true' }, meta.glyph), ` ${flagLabel(f.kind)}${count}`, sr(`: ${f.message}`));
-  });
-  const rest = list.length - shown.length;
-  return h('span.flag-summary', shown, rest > 0 ? h('span.muted', { title: list.slice(max).map((f) => `${flagLabel(f.kind)}: ${f.message}`).join('\n') }, `+${rest}`) : null);
-}
-
 /**
  * Server reason: humanize only a leading enum-like code; everything after the
  * first ":" (or any free text) is shown verbatim, in monospace when it follows a code.
@@ -178,27 +165,6 @@ export function limited(key, rows, limit, renderRows, { noun = 'item' } = {}) {
       ? h('button.link-button.show-more', { type: 'button', 'aria-expanded': open ? 'true' : 'false', on: { click() { ui.set(`more:${key}`, !open); requestRender(); } } }, open ? 'Show fewer' : `Show all ${plural(rows.length, noun)}`)
       : null,
   ];
-}
-
-// ---------------------------------------------------------------------------
-// Stats strip
-// ---------------------------------------------------------------------------
-
-/** stat({ label, value, tone, onClick, title }) — quiet number + label; `tone` only when it should draw the eye. */
-export function stat({ label, value, tone, onClick, title }) {
-  const zero = value === 0 || value == null;
-  const body = [h('span.stat-value', { class: zero ? 'zero' : null }, value == null ? '—' : String(value)), h('span.stat-label', label)];
-  const props = { class: [tone && !zero ? `tone-${tone}` : null], title };
-  return onClick ? h('button.stat', { ...props, type: 'button', on: { click: onClick } }, body) : h('span.stat', props, body);
-}
-
-/** Scroll a section into view without touching the hash router. */
-export function jumpTo(sectionKey) {
-  return () => document.getElementById(`s-${String(sectionKey).replace(/[^A-Za-z0-9_-]/g, '-')}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-}
-
-export function statStrip(...stats) {
-  return h('div.stats', { role: 'list', 'aria-label': 'Summary' }, stats.filter(Boolean).map((s) => h('span', { role: 'listitem' }, s)));
 }
 
 // ---------------------------------------------------------------------------

@@ -105,14 +105,17 @@ export function createRepoPage(ctx) {
       { key: 'repo-head' },
       h(
         'div.page-head-main',
-        h('p.crumbs', h('a', { href: '#/' }, 'Overview'), ' / ', 'Repository'),
+        h('p.crumbs', h('a', { href: '#/' }, 'Inbox'), ' / ', 'Repository'),
         h(
           'div.page-top',
           h('h1.page-title', summary ? dot(summary.enabled ? LEVEL_TONE[summary.level] ?? 'neutral' : 'neutral', summary.enabled ? `Health: ${summary.level}` : 'Disabled') : null, repoId, summary && !summary.enabled ? chip('disabled') : null),
           toolbar({
             label: 'Filter tasks',
             search: searchControl({ id: 'repo-search', value: q, placeholder: 'Search  /', label: 'Search tasks', onInput: (v) => ctx.setQuery({ q: v }) }),
-            extra: h('a.small', { href: `#/events?repo=${encodeURIComponent(repoId)}` }, 'Events'),
+            extra: [
+              h('a.small', { href: `#/?repo=${encodeURIComponent(repoId)}` }, 'Inbox for this repository'),
+              h('a.small', { href: `#/events?repo=${encodeURIComponent(repoId)}` }, 'Events'),
+            ],
           }),
         ),
         summary

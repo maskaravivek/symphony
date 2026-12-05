@@ -126,7 +126,8 @@ test('legacy /api/board keeps working and mutating methods are rejected', async 
 
     const postResponse = await fetch(new URL('/api/board', started.url), { method: 'POST' });
     assert.equal(postResponse.status, 405);
-    assert.match(await postResponse.text(), /readonly/);
+    assert.equal(postResponse.headers.get('allow'), 'GET, HEAD');
+    assert.match(await postResponse.text(), /only supports GET and HEAD/);
   } finally {
     await closeServer(started);
   }

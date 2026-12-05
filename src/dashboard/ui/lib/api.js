@@ -93,6 +93,34 @@ export async function getJson(path, params, { signal } = {}) {
   }
 }
 
+/**
+ * POST one dashboard action (`/api/actions/task` or `/api/actions/attention`).
+ * Resolves to the server's ActionResult; rejects with ApiError carrying the
+ * server's `error` text. In mock mode nothing is sent: `mock()` supplies the
+ * result after a short delay so the flow can be demonstrated.
+ */
+export async function postAction(path, body, { mock } = {}) {
+  if (isMockMode()) {
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    return { ok: true, resumed: true, message: mock ? mock(body) : 'Done (mock mode: nothing was sent).' };
+  }
+  let response;
+  try {
+    response = await fetch(path, {
+      method: 'POST',
+      cache: 'no-store',
+      headers: { 'Content-Type': 'application/json', accept: 'application/json', 'X-Symphony-Action': '1' },
+      body: JSON.stringify(body),
+    });
+  } catch (error) {
+    throw new ApiError(error?.message || 'Network error', 0, path);
+  }
+  if (!response.ok) throw new ApiError(await readError(response), response.status, path);
+  const data = await response.json().catch(() => null);
+  if (!data || data.ok !== true) throw new ApiError(data?.error || 'The server did not confirm the action', response.status, path);
+  return data;
+}
+
 /** One scope per page navigation; abort() cancels all in-flight requests. */
 export function createScope() {
   const controller = new AbortController();

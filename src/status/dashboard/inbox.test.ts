@@ -1,0 +1,266 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import test from 'node:test';
+
+import { attentionDirFor, markAttentionNotified, raiseAttention, resolveAttention } from '../../attention/attention.js';
+import { EpisodeStore } from '../../episodes/episodeStore.js';
+import type { LoopSummary, TaskSummary } from '../dashboardTypes.js';
+import { writeRunState, type RunState } from '../runState.js';
+import {
+  CONTEXT_MAX_CHARS,
+  dashboardTaskKey,
+  excerptFromMessage,
+  inboxKindAndActions,
+  localMidnight,
+  stripPauseBlock,
+  trimContext,
+  type InboxSubject,
+} from './inbox.js';
+import { loadOverviewState } from './overviewState.js';
+import { resolveDashboardSources } from './sources.js';
+import { createDashboardFixture, fixtureRunState, FIXTURE_NOW } from './testFixtures.js';
+
+const PAUSED_MESSAGE = `I looked at the login flow.
+
+**Two ways forward** with different trade-offs.
+
+SYMPHONY_PAUSE
+reason: product decision
+question: Should expired sessions redirect to /login or show a modal?
+options:
+- Redirect
+- Modal
+END_SYMPHONY_PAUSE
+`;
+
+async function writeSessionMessage(workspace: string, text: string): Promise<string> {
+  const dir = path.join(workspace, '.symphony', 'runs', '2026-11-10T11-00-00-000Z-1-sess-1');
+  await fs.mkdir(dir, { recursive: true });
+  const file = path.join(dir, 'last_message.md');
+  await fs.writeFile(file, text, 'utf8');
+  return file;
+}
+
+async function patchRunState(workspace: string, patch: Partial<RunState>): Promise<void> {
+  const file = path.join(workspace, '.symphony', 'run.json');
+  const state = JSON.parse(await fs.readFile(file, 'utf8')) as RunState;
+  await writeRunState(workspace, { ...state, ...patch });
+}
+
+test('overview items carry kind, actions, the agent question and its last message', async () => {
+  const fixture = await createDashboardFixture();
+  // #3 is paused for needs-info: give it a last message with a pause block.
+  const dedicated = path.join(fixture.workspaceRoot, 'acme_widget_3');
+  await patchRunState(dedicated, { last_message_path: await writeSessionMessage(dedicated, PAUSED_MESSAGE) });
+  // #11 is a finished planning run waiting for approval.
+  const planning = path.join(fixture.workspaceRoot, 'acme_widget_11');
+  await writeRunState(
+    planning,
+    fixtureRunState(planning, {
+      issue_number: 11,
+      issue_id: 'issue-11',
+      issue_identifier: 'acme/widget#11',
+      issue_url: 'https://github.test/acme/widget/issues/11',
+      issue_title: 'Issue 11',
+      labels: ['ready-for-human', 'planning'],
+      workflow_state: 'ready-for-human',
+      status: 'completed',
+      agent_mode: 'planning',
+      codex_mode: 'planning',
+      session_id: 'sess-11',
+      updated_at: FIXTURE_NOW.toISOString(),
+    }),
+  );
+  await patchRunState(planning, { last_message_path: await writeSessionMessage(planning, `## Plan\n\n1. Do A\n2. Do B\n`) });
+
+  const sources = await resolveDashboardSources({ config: fixture.configPath, fresh: true });
+  const overview = await loadOverviewState(sources, { now: FIXTURE_NOW });
+  const byReason = (reason: string, key?: string) => overview.attention.find((item) => item.reason === reason && (!key || item.task_key === key))!;
+
+  const question = byReason('needs_info');
+  assert.equal(question.kind, 'question');
+  assert.deepEqual(question.actions, ['reply']);
+  assert.deepEqual(question.question, { text: 'Should expired sessions redirect to /login or show a modal?', options: ['Redirect', 'Modal'], reason: 'product decision' });
+  assert.equal(question.context, 'I looked at the login flow.\n\n**Two ways forward** with different trade-offs.');
+  assert.equal(question.attention_id, null);
+
+  const plan = byReason('waiting_human', 'x/11');
+  assert.equal(plan.kind, 'plan_approval');
+  assert.deepEqual(plan.actions, ['approve_plan', 'reply']);
+  assert.equal(plan.context, '## Plan\n\n1. Do A\n2. Do B');
+  assert.equal(plan.question, null);
+
+  const failed = byReason('retry_exhausted');
+  assert.equal(failed.kind, 'failed');
+  assert.deepEqual(failed.actions, ['retry']);
+  assert.equal(failed.context, null, 'no last message recorded');
+
+  // #1 is still running, so its merge block cannot be answered from here.
+  const merge = byReason('merge_blocked');
+  assert.equal(merge.kind, 'code_review');
+  assert.deepEqual(merge.actions, []);
+
+  for (const reason of ['dispatch_deferred', 'protected_workspace']) {
+    assert.equal(byReason(reason).kind, 'system');
+    assert.deepEqual(byReason(reason).actions, []);
+  }
+  assert.ok(overview.attention.every((item) => item.kind && Array.isArray(item.actions)));
+});
+
+test('a needs-info task whose issue is blocked gets no reply action, and an unparseable message gives a null question', async () => {
+  const fixture = await createDashboardFixture();
+  const dedicated = path.join(fixture.workspaceRoot, 'acme_widget_3');
+  await patchRunState(dedicated, {
+    labels: ['needs-info', 'blocked'],
+    last_message_path: await writeSessionMessage(dedicated, 'Stopped. SYMPHONY_PAUSE without a question'),
+  });
+  const sources = await resolveDashboardSources({ config: fixture.configPath, fresh: true });
+  const overview = await loadOverviewState(sources, { now: FIXTURE_NOW });
+  const item = overview.attention.find((entry) => entry.task_key === 'x/3' && entry.kind === 'question')!;
+  assert.deepEqual(item.actions, []);
+  assert.equal(item.question, null);
+});
+
+test('open attention store items join the overview with resolve and retry actions', async () => {
+  const fixture = await createDashboardFixture();
+  const dir = attentionDirFor(fixture.configPath);
+  const withTask = await raiseAttention(
+    dir,
+    { kind: 'connection', summary: 'PostHog is not connected', action: 'Connect PostHog, then retry.', source: { type: 'agent', repo_id: 'x', ref: 'acme/widget#1', url: 'https://github.test/acme/widget/issues/1', task_key: 'x#1' } },
+    new Date(FIXTURE_NOW.getTime() - 3 * 60_000),
+  );
+  await markAttentionNotified(dir, withTask.id, FIXTURE_NOW);
+  await raiseAttention(dir, { kind: 'failure', summary: 'Loop daily keeps failing', action: 'Check the loop logs.', source: { type: 'loop', repo_id: 'x', ref: 'daily', task_key: 'x#loop:daily' } }, FIXTURE_NOW);
+  await raiseAttention(dir, { kind: 'deadline', summary: 'Renew the certificate', action: 'Renew it before Friday.', source: { type: 'system' } }, FIXTURE_NOW);
+  const resolved = await raiseAttention(dir, { kind: 'other', summary: 'Old', action: 'Nothing', source: { type: 'system' } }, FIXTURE_NOW);
+  await resolveAttention(dir, resolved.id, 'done', FIXTURE_NOW);
+
+  const sources = await resolveDashboardSources({ config: fixture.configPath, fresh: true });
+  const overview = await loadOverviewState(sources, { now: FIXTURE_NOW });
+  const store = overview.attention.filter((item) => item.kind === 'attention');
+  assert.equal(store.length, 3, 'resolved items are left out');
+  assert.equal(overview.totals.attention, 5 + 3);
+
+  const connection = store.find((item) => item.attention_id === withTask.id)!;
+  assert.equal(connection.id, `attention:${withTask.id}`);
+  assert.equal(connection.reason, 'waiting_human');
+  assert.equal(connection.title, 'PostHog is not connected');
+  assert.equal(connection.detail, 'Connect PostHog, then retry.');
+  assert.equal(connection.required_action, 'Connect PostHog, then retry.');
+  assert.equal(connection.task_key, 'x/1');
+  assert.equal(connection.repo_id, 'x');
+  assert.equal(connection.issue_number, 1);
+  assert.equal(connection.issue_url, 'https://github.test/acme/widget/issues/1');
+  assert.equal(connection.since, withTask.first_seen);
+  assert.equal(connection.telegram_notified_at, FIXTURE_NOW.toISOString());
+  assert.deepEqual(connection.actions, ['resolve', 'retry']);
+
+  const loop = store.find((item) => item.title === 'Loop daily keeps failing')!;
+  assert.equal(loop.task_key, 'x/loop/daily');
+  assert.equal(loop.level, 'bad');
+  assert.deepEqual(loop.actions, ['resolve', 'retry']);
+
+  const deadline = store.find((item) => item.title === 'Renew the certificate')!;
+  assert.equal(deadline.task_key, null);
+  assert.deepEqual(deadline.actions, ['resolve']);
+  assert.equal(deadline.telegram_notified_at, null);
+
+  // The store item for x/1 must not swallow the merge block on the same task.
+  assert.ok(overview.attention.some((item) => item.reason === 'merge_blocked' && item.task_key === 'x/1'));
+});
+
+test('today counts workflow outcomes and merges since local midnight', async () => {
+  const fixture = await createDashboardFixture();
+  const store = new EpisodeStore(path.join(fixture.workspaceRoot, '.symphony', 'episodes.sqlite'));
+  const now = FIXTURE_NOW.toISOString();
+  try {
+    store.append({ repo_id: 'x', episode_id: 'pr-9', event: 'merge.merged', payload: { pr_number: 9 }, created_at: now });
+    store.append({ repo_id: 'x', episode_id: 'acme/widget#8:attempt:1', event: 'workflow.completed', payload: { issue_number: 8 }, created_at: now });
+    store.append({ repo_id: 'x', episode_id: 'acme/widget#9:attempt:1', event: 'workflow.completed', payload: { issue_number: 9 }, created_at: now });
+    store.append({ repo_id: 'x', episode_id: 'acme/widget#3:attempt:1', event: 'workflow.paused', payload: { issue_number: 3 }, created_at: now });
+  } finally {
+    store.close();
+  }
+  const sources = await resolveDashboardSources({ config: fixture.configPath, fresh: true });
+  const overview = await loadOverviewState(sources, { now: FIXTURE_NOW });
+  const midnight = localMidnight(FIXTURE_NOW);
+  // The fixture's own events: #2 failed 90 minutes ago and #4 merged two days ago.
+  const failedToday = FIXTURE_NOW.getTime() - 90 * 60_000 >= midnight.getTime() ? 1 : 0;
+  assert.deepEqual(overview.today, { since: midnight.toISOString(), merged: 1, completed: 2, failed: failedToday, paused: 1 });
+});
+
+test('today is null when no episode store exists', async () => {
+  const fixture = await createDashboardFixture();
+  await fs.rm(path.join(fixture.workspaceRoot, '.symphony', 'episodes.sqlite'));
+  const sources = await resolveDashboardSources({ config: fixture.configPath, fresh: true });
+  const overview = await loadOverviewState(sources, { now: FIXTURE_NOW });
+  assert.equal(overview.today, null);
+});
+
+function task(overrides: Partial<TaskSummary>): TaskSummary {
+  return {
+    task_key: 'x/1', kind: 'issue', lifecycle: 'waiting-human', repo_id: 'x', issue_number: 1, issue_identifier: 'acme/widget#1', issue_url: null, loop_id: null,
+    title: null, status: 'completed', labels: ['ready-for-human'], feature_labels: [], agent_provider: 'codex', agent_mode: 'autonomous', attempt: 1,
+    pr_number: null, pr_url: null, updated_at: '2026-01-05T00:00:00.000Z', last_error: null, retry_not_before: null, retry_reason: null, pause_reason: null,
+    workspace_path: '/w/_pool_1', stale: false, epic_progress: null, ...overrides,
+  };
+}
+
+function subject(taskOverrides: Partial<TaskSummary>, runOverrides: Partial<RunState> = {}, ignoredLabels: string[] = []): InboxSubject {
+  const summary = task(taskOverrides);
+  return {
+    task: summary,
+    run: fixtureRunState('/w/_pool_1', { status: summary.status as RunState['status'], workflow_state: 'ready-for-human', ...runOverrides }),
+    loop: null,
+    loopRun: null,
+    ignoredLabels,
+  };
+}
+
+test('waiting_human items are told apart by the run: plan, grooming, review, handoff', () => {
+  const kind = (reason: Parameters<typeof inboxKindAndActions>[0]['reason'], s: InboxSubject, pr: number | null = null) => inboxKindAndActions({ reason, pr_number: pr }, s);
+  assert.deepEqual(kind('waiting_human', subject({ agent_mode: 'planning' })), { kind: 'plan_approval', actions: ['approve_plan', 'reply'] });
+  assert.deepEqual(kind('waiting_human', subject({ agent_mode: 'grooming', kind: 'grooming' })), { kind: 'grooming_decision', actions: ['reply'] });
+  assert.deepEqual(kind('waiting_human', subject({ pr_number: 5 })), { kind: 'code_review', actions: ['reply'] });
+  assert.deepEqual(kind('waiting_human', subject({ status: 'paused', pause_reason: 'interactive', labels: ['interactive'] })), { kind: 'handoff', actions: [] });
+  // A ready-for-human run that is not finished yet cannot be resumed.
+  assert.deepEqual(kind('waiting_human', subject({ status: 'retry-wait' }), 5), { kind: 'code_review', actions: [] });
+  assert.deepEqual(kind('waiting_human', subject({ status: 'retry-wait' })), { kind: 'handoff', actions: [] });
+  // Labels that make resume() refuse remove the actions but keep the kind.
+  assert.deepEqual(kind('waiting_human', subject({ agent_mode: 'planning', labels: ['ready-for-human', 'wontfix'] })), { kind: 'plan_approval', actions: [] });
+  assert.deepEqual(kind('waiting_human', subject({ labels: ['ready-for-human', 'on-hold'] }), 5), { kind: 'code_review', actions: ['reply'] });
+  assert.deepEqual(kind('waiting_human', subject({ labels: ['ready-for-human', 'on-hold'] }, {}, ['on-hold']), 5), { kind: 'code_review', actions: [] });
+
+  assert.deepEqual(kind('review_blocked', subject({ lifecycle: 'review-blocked', labels: ['ready-for-human', 'symphony-review:blocking'] })), { kind: 'code_review', actions: ['reply'] });
+  assert.deepEqual(kind('review_error', subject({ lifecycle: 'review-error' })), { kind: 'code_review', actions: [] });
+  assert.deepEqual(kind('merge_blocked', { task: null, run: null, loop: null, loopRun: null, ignoredLabels: [] }, 5), { kind: 'code_review', actions: [] });
+  assert.deepEqual(kind('failed', subject({ lifecycle: 'failed', status: 'failed', labels: ['symphony-failed'] })), { kind: 'failed', actions: ['retry'] });
+  assert.deepEqual(kind('stale_run', subject({ status: 'agent-running' })), { kind: 'system', actions: [] });
+});
+
+test('loop items offer reply or retry only when the loop run state can be resumed', () => {
+  const loop = { task_key: 'x/loop/daily', loop_id: 'daily', enabled: true } as LoopSummary;
+  const loopRun = (status: RunState['status']) => fixtureRunState('/w/_loops/daily', { loop_id: 'daily', issue_number: null, status });
+  const s = (run: RunState | null): InboxSubject => ({ task: null, run: null, loop, loopRun: run, ignoredLabels: [] });
+  assert.deepEqual(inboxKindAndActions({ reason: 'loop_question', pr_number: null }, s(loopRun('paused'))), { kind: 'question', actions: ['reply'] });
+  assert.deepEqual(inboxKindAndActions({ reason: 'loop_failed', pr_number: null }, s(loopRun('failed'))), { kind: 'failed', actions: ['retry'] });
+  // Derived from episodes only (run.json cleaned up): requestLoopResume would find nothing to resume.
+  assert.deepEqual(inboxKindAndActions({ reason: 'loop_failed', pr_number: null }, s(null)), { kind: 'failed', actions: [] });
+});
+
+test('pause blocks are stripped, context is trimmed, and bridge task keys convert', () => {
+  assert.equal(stripPauseBlock('Intro\n\n```\nSYMPHONY_PAUSE\nquestion: Why?\nEND_SYMPHONY_PAUSE\n```\n\nOutro'), 'Intro\n\nOutro');
+  assert.equal(stripPauseBlock('Text\nSYMPHONY_PAUSE\nquestion: unterminated'), 'Text');
+  assert.equal(stripPauseBlock('Mentions SYMPHONY_PAUSE inline and keeps going'), 'Mentions SYMPHONY_PAUSE inline and keeps going');
+  const long = Array.from({ length: 200 }, (_, i) => `line ${i} ${'x'.repeat(20)}`).join('\n');
+  const trimmed = trimContext(long);
+  assert.ok(trimmed.length <= CONTEXT_MAX_CHARS + 2);
+  assert.ok(trimmed.endsWith('\n…'));
+  assert.equal(excerptFromMessage('').context, null);
+
+  assert.deepEqual(dashboardTaskKey('x#12'), { task_key: 'x/12', repo_id: 'x', issue_number: 12 });
+  assert.deepEqual(dashboardTaskKey('acme/widget#loop:daily'), { task_key: 'acme/widget/loop/daily', repo_id: 'acme/widget', issue_number: null });
+  assert.equal(dashboardTaskKey('x#weird'), null);
+  assert.equal(dashboardTaskKey(null), null);
+});

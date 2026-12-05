@@ -1,0 +1,107 @@
+{
+  "generated_at": "2026-11-10T15:00:00.000Z",
+  "task": {
+    "task_key": "mdedit/1180",
+    "kind": "issue",
+    "lifecycle": "waiting-human",
+    "repo_id": "mdedit",
+    "issue_number": 1180,
+    "issue_identifier": "mangoappstudio/mdedit#1180",
+    "issue_url": "https://github.com/mangoappstudio/mdedit/issues/1180",
+    "loop_id": null,
+    "title": "Move sync to a CRDT-based merge",
+    "status": "paused",
+    "labels": [
+      "symphony",
+      "symphony:plan"
+    ],
+    "feature_labels": [],
+    "agent_provider": "claude",
+    "agent_mode": "planning",
+    "attempt": 1,
+    "pr_number": null,
+    "pr_url": null,
+    "updated_at": "2026-11-10T09:31:00.000Z",
+    "last_error": null,
+    "retry_not_before": null,
+    "retry_reason": null,
+    "pause_reason": "plan_ready: waiting for approval",
+    "workspace_path": "/Users/vivek/.symphony/workspaces/mdedit/_pool_1",
+    "stale": false,
+    "epic_progress": null
+  },
+  "run_state": null,
+  "timeline": [
+    {
+      "at": "2026-11-10T09:10:00.000Z",
+      "event": "workflow.started",
+      "kind": "workflow",
+      "level": "ok",
+      "summary": "Picked up #1180 for planning",
+      "payload": {}
+    },
+    {
+      "at": "2026-11-10T09:30:00.000Z",
+      "event": "issue.commented",
+      "kind": "issue",
+      "level": "ok",
+      "summary": "Plan posted as a comment on #1180",
+      "payload": {}
+    },
+    {
+      "at": "2026-11-10T09:31:00.000Z",
+      "event": "workflow.paused",
+      "kind": "workflow",
+      "level": "warn",
+      "summary": "Paused for plan approval",
+      "payload": {}
+    }
+  ],
+  "sessions": [
+    {
+      "session_id": "019a7b90",
+      "attempt": 1,
+      "mode": "planning",
+      "provider": "claude",
+      "created_at": "2026-11-10T13:14:00.000Z",
+      "finished_at": "2026-11-10T14:20:00.000Z",
+      "phase": "finished",
+      "agent_outcome": "completed",
+      "workflow_outcome": "paused",
+      "artifact_dir": "/Users/vivek/.symphony/workspaces/mdedit/_pool_2/.symphony/runs/20261110T135400-2-019a7b90",
+      "artifacts": {
+        "prompt": "/Users/vivek/.symphony/workspaces/mdedit/_pool_2/.symphony/runs/20261110T135400-2-019a7b90/prompt.md",
+        "agent_log": "/Users/vivek/.symphony/workspaces/mdedit/_pool_2/.symphony/runs/20261110T135400-2-019a7b90/agent.jsonl",
+        "agent_stderr": "/Users/vivek/.symphony/workspaces/mdedit/_pool_2/.symphony/runs/20261110T135400-2-019a7b90/agent.stderr.log",
+        "last_message": "/Users/vivek/.symphony/workspaces/mdedit/_pool_2/.symphony/runs/20261110T135400-2-019a7b90/last_message.md",
+        "verification": "/Users/vivek/.symphony/workspaces/mdedit/_pool_2/.symphony/runs/20261110T135400-2-019a7b90/verification.json",
+        "manifest": "/Users/vivek/.symphony/workspaces/mdedit/_pool_2/.symphony/runs/20261110T135400-2-019a7b90/manifest.json"
+      },
+      "usage": {
+        "input_tokens": 1840000,
+        "cached_input_tokens": 1612000,
+        "output_tokens": 26400,
+        "turns": 38
+      }
+    }
+  ],
+  "artifacts": {
+    "prompt": "/Users/vivek/.symphony/workspaces/mdedit/_pool_2/.symphony/runs/20261110T135400-2-019a7b90/prompt.md",
+    "agent_log": "/Users/vivek/.symphony/workspaces/mdedit/_pool_2/.symphony/runs/20261110T135400-2-019a7b90/agent.jsonl",
+    "agent_stderr": "/Users/vivek/.symphony/workspaces/mdedit/_pool_2/.symphony/runs/20261110T135400-2-019a7b90/agent.stderr.log",
+    "last_message": "/Users/vivek/.symphony/workspaces/mdedit/_pool_2/.symphony/runs/20261110T135400-2-019a7b90/last_message.md",
+    "verification": "/Users/vivek/.symphony/workspaces/mdedit/_pool_2/.symphony/runs/20261110T135400-2-019a7b90/verification.json",
+    "manifest": "/Users/vivek/.symphony/workspaces/mdedit/_pool_2/.symphony/runs/20261110T135400-2-019a7b90/manifest.json"
+  },
+  "grooming": null,
+  "verification": null,
+  "pull_request": null,
+  "epic": null,
+  "loop": null,
+  "commands": {
+    "cd": "cd /Users/vivek/.symphony/workspaces/mdedit/_pool_1",
+    "resume": "cd /Users/vivek/.symphony/workspaces/mdedit/_pool_1 && claude --resume 7f3c2a",
+    "exec": null,
+    "editor_url": "vscode://file/Users/vivek/.symphony/workspaces/mdedit/_pool_1"
+  }
+}

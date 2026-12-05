@@ -109,7 +109,8 @@ function morphNode(target, source) {
   if (tag === 'DETAILS' && target.open !== source.open) target.open = source.open;
   if (source.hasAttribute('data-morph-skip')) return;
   morphChildren(target, source);
-  if (tag === 'SELECT' && !focused) target.value = source.value;
+  // A select has no draft text to protect, so keep it in step with the state even while focused.
+  if (tag === 'SELECT' && target.value !== source.value) target.value = source.value;
 }
 
 export function morphChildren(target, source) {
@@ -240,12 +241,25 @@ export function ageEl(iso, { className } = {}) {
   return h('span', { class: ['num', className], dataset: { tick: 'elapsed', start: iso } }, duration(Date.now() - Date.parse(iso)));
 }
 
+/** Live short age with a prefix: "waiting 2h", "active 5s". */
+export function waitEl(iso, prefix, { className } = {}) {
+  if (parseTime(iso) == null) return null;
+  return h('time', { class: className, datetime: iso, title: absTime(iso), dataset: { tick: 'age', prefix } }, `${prefix}${shortAge(Date.now() - Date.parse(iso))}`);
+}
+
+function shortAge(ms) {
+  return duration(Math.max(0, ms)).split(' ')[0];
+}
+
 function tick() {
   const now = Date.now();
   for (const el of document.querySelectorAll('[data-tick]')) {
     let text;
     if (el.dataset.tick === 'rel') text = `${el.dataset.prefix ?? ''}${relTime(el.getAttribute('datetime'), now)}${el.dataset.suffix ?? ''}`;
-    else {
+    else if (el.dataset.tick === 'age') {
+      const at = parseTime(el.getAttribute('datetime'));
+      text = at == null ? '—' : `${el.dataset.prefix ?? ''}${shortAge(now - at)}`;
+    } else {
       const start = parseTime(el.dataset.start);
       text = start == null ? '—' : duration(now - start);
     }

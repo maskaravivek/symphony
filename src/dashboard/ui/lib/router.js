@@ -2,6 +2,8 @@
 
 const ROUTES = [
   { name: 'overview', pattern: [] },
+  { name: 'home', pattern: ['home'] },
+  { name: 'notice', pattern: ['notice', ':id'] },
   { name: 'repo', pattern: ['repo', ':repoId'] },
   { name: 'task-loop', pattern: ['task', ':repoId', 'loop', ':loopId'] },
   { name: 'task', pattern: ['task', ':repoId', ':issue'] },
@@ -89,6 +91,35 @@ export function taskHref(taskKey) {
 export function taskApiPath(params) {
   if (params.loopId != null) return `/api/tasks/${enc(params.repoId)}/loop/${enc(params.loopId)}`;
   return `/api/tasks/${enc(params.repoId)}/${params.issue}`;
+}
+
+/** Routes rendered by the two-pane inbox (Home, a task, a notice, or nothing selected). */
+const INBOX_ROUTES = new Set(['overview', 'home', 'notice', 'task', 'task-loop']);
+
+export function isInboxRoute(route) {
+  return Boolean(route && INBOX_ROUTES.has(route.name));
+}
+
+/**
+ * Inbox selection for a route: `null` (nothing chosen: Home on desktop, the
+ * list on phones), `'home'`, `'task:<task key>'` or `'notice:<attention id>'`.
+ */
+export function selectionFromRoute(route) {
+  if (!route) return null;
+  if (route.name === 'home') return 'home';
+  if (route.name === 'notice') return `notice:${route.params.id}`;
+  if (route.name === 'task') return `task:${route.params.repoId}/${route.params.issue}`;
+  if (route.name === 'task-loop') return `task:${route.params.repoId}/loop/${route.params.loopId}`;
+  return null;
+}
+
+/** Hash for an inbox selection, keeping the query (repo filter). */
+export function selectionHash(selection, query = {}) {
+  let path = '/';
+  if (selection === 'home') path = '/home';
+  else if (typeof selection === 'string' && selection.startsWith('task:')) path = (taskHref(selection.slice(5)) ?? '#/').slice(1);
+  else if (typeof selection === 'string' && selection.startsWith('notice:')) path = `/notice/${enc(selection.slice(7))}`;
+  return buildHash(path, query);
 }
 
 /** Same page (route + params) regardless of query. */

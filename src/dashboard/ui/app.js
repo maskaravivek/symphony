@@ -1,24 +1,22 @@
 // Symphony dashboard entry: shell header, hash router, live refresh and
-// keyboard shortcuts. Pages live in ./pages/, shared code in ./lib/.
+// keyboard shortcuts. The inbox (./pages/inbox.js) renders Home, tasks and
+// notices; Repo, History and Events are separate pages. Shared code in ./lib/.
 
 import { h, render, onRequestRender, startTicker, timeEl } from './lib/dom.js';
-import { parseHash, matchRoute, buildHash, sameRoute } from './lib/router.js';
+import { parseHash, matchRoute, buildHash, sameRoute, isInboxRoute } from './lib/router.js';
 import { createScope, getJson, isAbort, isMockMode, errorMessage } from './lib/api.js';
 import { startLive } from './lib/live.js';
 import { dot } from './lib/components.js';
 import { absTime, duration } from './lib/format.js';
-import { createOverviewPage } from './pages/overview.js';
+import { createInboxPage } from './pages/inbox.js';
 import { createRepoPage } from './pages/repo.js';
-import { createTaskPage } from './pages/task.js';
 import { createHistoryPage } from './pages/history.js';
 import { createEventsPage } from './pages/events.js';
 import { createNotFoundPage } from './pages/notFound.js';
 
 const PAGES = {
-  overview: createOverviewPage,
+  inbox: createInboxPage,
   repo: createRepoPage,
-  task: createTaskPage,
-  'task-loop': createTaskPage,
   history: createHistoryPage,
   events: createEventsPage,
   'not-found': createNotFoundPage,
@@ -37,7 +35,9 @@ const shell = {
   liveState: 'connecting',
 };
 
-let current = null; // { route, query, page, scope }
+let current = null; // { route, pageName, query, page, scope }
+
+const pageNameFor = (route) => (isInboxRoute(route) ? 'inbox' : route.name);
 
 // ---------------------------------------------------------------------------
 // Overview store (shared by the header and every page)
@@ -79,8 +79,7 @@ async function refreshGithub() {
     shell.githubRefreshing = false;
     renderHeader();
   }
-  // The overview page renders straight from the shell's overview.
-  if (current && current.route.name !== 'overview') current.page.refresh({ at: new Date().toISOString(), scope: 'github', repo_id: null });
+  current?.page.refresh({ at: new Date().toISOString(), scope: 'github', repo_id: null });
 }
 
 // ---------------------------------------------------------------------------
@@ -140,7 +139,7 @@ function navLink(href, label, active) {
 }
 
 function renderHeader() {
-  const name = current?.route.name;
+  const name = current?.pageName;
   render(
     headerEl,
     h(
@@ -149,7 +148,7 @@ function renderHeader() {
       h(
         'nav.nav',
         { 'aria-label': 'Primary' },
-        navLink('#/', 'Overview', name === 'overview'),
+        navLink('#/', 'Inbox', name === 'inbox'),
         navLink('#/history', 'History', name === 'history' || name === 'events'),
       ),
       h(
@@ -158,14 +157,14 @@ function renderHeader() {
         agentsItem(),
         liveIndicator(),
         h(
-          'button.quiet-button',
+          'button.quiet-button.refresh-button',
           {
             type: 'button',
             disabled: shell.githubRefreshing || null,
             title: 'Refresh dashboard state and GitHub issue and pull request details',
             on: { click: refreshGithub },
           },
-          shell.githubRefreshing ? 'Refreshing…' : 'Refresh dashboard',
+          shell.githubRefreshing ? 'Refreshing…' : 'Refresh',
         ),
       ),
     ),
@@ -177,8 +176,10 @@ function renderFooter() {
     footerEl,
     h(
       'p.shortcuts',
-      h('span', h('kbd', '/'), ' search'),
-      h('span', h('kbd', 'g'), ' ', h('kbd', 'o'), ' overview'),
+      h('span', h('kbd', 'j'), ' ', h('kbd', 'k'), ' next / previous item'),
+      h('span', h('kbd', isMac() ? '⌘' : 'Ctrl'), ' ', h('kbd', '↵'), ' send reply'),
+      h('span', h('kbd', '/'), ' search (Repo, Events)'),
+      h('span', h('kbd', 'g'), ' ', h('kbd', 'i'), ' inbox'),
       h('span', h('kbd', 'g'), ' ', h('kbd', 'h'), ' history'),
       h('span', h('kbd', 'g'), ' ', h('kbd', 'e'), ' events'),
       h('span', h('kbd', 'Esc'), ' clear'),
@@ -210,6 +211,7 @@ function setQuery(patch) {
 function makeContext(route, scope) {
   return {
     params: route.params,
+    get route() { return current?.route ?? route; },
     get query() { return current?.query ?? {}; },
     setQuery,
     navigate,
@@ -225,17 +227,26 @@ function makeContext(route, scope) {
 function onRoute({ initial = false } = {}) {
   const { path, query } = parseHash(location.hash || '#/');
   const route = matchRoute(path);
+  const pageName = pageNameFor(route);
   if (current && sameRoute(current.route, route)) {
     current.query = query;
     current.page.onQuery?.();
     current.page.render();
     return;
   }
+  if (current && pageName === 'inbox' && current.pageName === 'inbox') {
+    // Selection changes stay on the same page so drafts, scroll and the live log survive.
+    current.route = route;
+    current.query = query;
+    current.page.onRoute(route);
+    return;
+  }
   current?.scope.abort();
   current?.page.destroy?.();
   const scope = createScope();
-  current = { route, query, scope, page: null };
-  const page = PAGES[route.name](makeContext(route, scope));
+  current = { route, pageName, query, scope, page: null };
+  document.body.dataset.page = pageName;
+  const page = PAGES[pageName](makeContext(route, scope));
   current.page = page;
   render(mainEl);
   page.render();
@@ -244,7 +255,7 @@ function onRoute({ initial = false } = {}) {
     window.scrollTo(0, 0);
     mainEl.focus({ preventScroll: true });
   }
-  if (route.name !== 'overview') loadOverview().catch(() => {});
+  if (pageName !== 'inbox') loadOverview().catch(() => {});
   page.refresh(null);
 }
 
@@ -282,6 +293,11 @@ document.addEventListener('keydown', (event) => {
     return;
   }
   if (typing) return;
+  if ((event.key === 'j' || event.key === 'k') && !gPending && current?.page.step) {
+    event.preventDefault();
+    current.page.step(event.key === 'j' ? 1 : -1);
+    return;
+  }
   if (event.key === '/') {
     const search = document.querySelector('[data-page-search]');
     if (search) {
@@ -294,7 +310,7 @@ document.addEventListener('keydown', (event) => {
   if (gPending) {
     gPending = false;
     clearTimeout(gTimer);
-    const dest = { o: '#/', h: '#/history', e: '#/events' }[event.key];
+    const dest = { i: '#/', o: '#/', h: '#/history', e: '#/events' }[event.key];
     if (dest) {
       event.preventDefault();
       navigate(dest);
@@ -311,6 +327,17 @@ document.addEventListener('keydown', (event) => {
 // ---------------------------------------------------------------------------
 // Boot
 // ---------------------------------------------------------------------------
+
+function isMac() {
+  return /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || '');
+}
+
+// Keep --header-h in step with the (wrapping) header so the sidebar can stick below it.
+if (typeof ResizeObserver !== 'undefined') {
+  new ResizeObserver(() => {
+    document.documentElement.style.setProperty('--header-h', `${headerEl.offsetHeight}px`);
+  }).observe(headerEl);
+}
 
 onRequestRender(() => {
   current?.page.render();

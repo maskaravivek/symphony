@@ -1,0 +1,208 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  inboxKind, inboxGroup, itemTag, itemGlance, itemRef, itemTitle, githubUrl, buildInbox, waitingByRepo, stepSelection,
+  composeReply, actionButtons, acceptsText, afterLine, briefSentence, healthLine, repoStateLine, sinceLastLooked, joinList, loopState,
+} from './inbox.js';
+
+const overview = JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'mock', 'overview.json'), 'utf8'));
+
+const att = (over = {}) => ({
+  id: 'x', reason: 'needs_info', level: 'warn', repo_id: 'pantry', task_key: 'pantry/311', title: 'Add scanning: needs info', detail: null,
+  issue_number: 311, issue_url: 'https://gh/i/311', pr_number: null, pr_url: null, workspace_path: null, since: '2026-11-10T13:00:00.000Z', ...over,
+});
+
+test('inboxKind uses kind, else derives it from the reason', () => {
+  assert.equal(inboxKind(att({ kind: 'plan_approval' })), 'plan_approval');
+  assert.equal(inboxKind(att()), 'question');
+  assert.equal(inboxKind(att({ reason: 'loop_question' })), 'question');
+  assert.equal(inboxKind(att({ reason: 'ready_for_review' })), 'code_review');
+  assert.equal(inboxKind(att({ reason: 'merge_blocked' })), 'code_review');
+  assert.equal(inboxKind(att({ reason: 'waiting_human' })), 'handoff');
+  assert.equal(inboxKind(att({ reason: 'retry_exhausted' })), 'failed');
+  assert.equal(inboxKind(att({ reason: 'storage_blocked' })), 'system');
+  assert.equal(inboxKind(att({ kind: 'nonsense', reason: 'provider_backoff' })), 'system');
+});
+
+test('inboxGroup puts answerable things under Needs you, failures and machine problems under Stuck, limits on Home only', () => {
+  assert.equal(inboxGroup(att()), 'you');
+  assert.equal(inboxGroup(att({ kind: 'attention', reason: 'waiting_human' })), 'you');
+  assert.equal(inboxGroup(att({ kind: 'failed' })), 'stuck');
+  assert.equal(inboxGroup(att({ kind: 'system', reason: 'storage_blocked' })), 'stuck');
+  assert.equal(inboxGroup(att({ kind: 'system', reason: 'provider_backoff' })), 'limits');
+  assert.equal(inboxGroup(att({ kind: 'system', reason: 'dispatch_deferred' })), 'limits');
+});
+
+test('itemTag labels every kind with text', () => {
+  assert.deepEqual(itemTag(att({ kind: 'question', question: { text: 'Q?', options: ['a', 'b'], reason: null } })).label, 'Quick pick');
+  assert.equal(itemTag(att({ kind: 'question', question: { text: 'Q?', options: [], reason: null } })).label, 'Question');
+  assert.equal(itemTag(att({ kind: 'question' })).label, 'Question');
+  assert.equal(itemTag(att({ kind: 'plan_approval' })).label, 'Plan approval');
+  assert.equal(itemTag(att({ kind: 'grooming_decision' })).label, 'Grooming decision');
+  assert.equal(itemTag(att({ kind: 'code_review' })).label, 'Code review');
+  assert.equal(itemTag(att({ kind: 'handoff' })).label, 'Handoff');
+  assert.equal(itemTag(att({ kind: 'failed' })).label, 'Failed');
+  assert.equal(itemTag(att({ kind: 'attention' })).label, 'Attention');
+  assert.equal(itemTag(att({ kind: 'system', reason: 'storage_blocked', level: 'bad' })).label, 'Low disk');
+  assert.equal(itemTag(att({ kind: 'system', reason: 'storage_blocked', level: 'bad' })).tone, 'bad');
+});
+
+test('itemGlance prefers the question, then required action, then detail, then title', () => {
+  assert.equal(itemGlance(att({ question: { text: ' Merge? ', options: [], reason: null }, detail: 'd' })), 'Merge?');
+  assert.equal(itemGlance(att({ required_action: 'Reconnect the app', detail: 'd' })), 'Reconnect the app');
+  assert.equal(itemGlance(att({ detail: 'Some detail' })), 'Some detail');
+  assert.equal(itemGlance(att({ title: 'Add scanning: needs info' })), 'Add scanning');
+});
+
+test('itemRef and itemTitle', () => {
+  assert.equal(itemRef(att()), 'pantry #311');
+  assert.equal(itemRef(att({ kind: 'code_review', pr_number: 82 })), 'pantry PR #82');
+  assert.equal(itemRef(att({ issue_number: null, pr_number: 5 })), 'pantry PR #5');
+  assert.equal(itemRef(att({ task_key: 'docs-site/loop/weekly-link-check', repo_id: 'docs-site', issue_number: null })), 'docs-site loop');
+  assert.equal(itemRef(att({ task_key: null, issue_number: null })), 'pantry');
+  assert.equal(itemRef(att({ task_key: null, issue_number: null, repo_id: null })), 'Symphony');
+  assert.equal(itemTitle(att({ task_key: 'docs-site/loop/weekly-link-check', title: 'weekly-link-check has a question' })), 'weekly-link-check');
+  assert.equal(githubUrl(att({ pr_url: 'https://gh/p/1' })), 'https://gh/p/1');
+  assert.equal(githubUrl(att()), 'https://gh/i/311');
+});
+
+test('buildInbox groups the mock overview and shows each task once', () => {
+  const inbox = buildInbox(overview);
+  const ids = inbox.entries.map((e) => e.id);
+  assert.equal(new Set(ids).size, ids.length, 'no duplicate ids');
+  assert.equal(inbox.entries.length, inbox.you.length + inbox.stuck.length + inbox.running.length + inbox.next.length + inbox.done.length);
+  assert.ok(inbox.you.some((e) => e.id === 'task:pantry/311' && e.tag.label === 'Quick pick'));
+  assert.ok(inbox.you.some((e) => e.id === 'notice:attention:att_80aa'), 'global attention items use notice ids');
+  assert.ok(inbox.stuck.some((e) => e.id === 'task:mdedit/1144'));
+  assert.ok(inbox.limits.some((e) => e.item.reason === 'provider_backoff'));
+  // symphony/203 is both handed off and in recent_done: it shows only under Needs you.
+  assert.ok(inbox.you.some((e) => e.id === 'task:symphony/203'));
+  assert.ok(!inbox.done.some((e) => e.id === 'task:symphony/203'));
+  // A stalled run stays under Running with a Stalled tag.
+  const stalled = inbox.running.find((e) => e.id === 'task:atlas-api/79');
+  assert.equal(stalled?.tag.label, 'Stalled');
+  assert.ok(!inbox.stuck.some((e) => e.item.reason === 'stale_run'));
+});
+
+test('buildInbox filters by repository but keeps global items, and hides handled ones', () => {
+  const inbox = buildInbox(overview, { repo: 'pantry' });
+  assert.ok(inbox.entries.every((e) => e.repoId === 'pantry' || e.repoId == null));
+  assert.ok(inbox.you.some((e) => e.repoId == null));
+  const handled = buildInbox(overview, { handled: new Set(['needs_info:pantry/311']) });
+  assert.ok(!handled.entries.some((e) => e.id === 'task:pantry/311'));
+  assert.deepEqual(buildInbox(null).entries, []);
+});
+
+test('waitingByRepo counts what waits on the user', () => {
+  const counts = waitingByRepo(overview);
+  assert.equal(counts.get('pantry'), 2);
+  assert.equal(counts.has('ledger'), true);
+  assert.equal(waitingByRepo(overview, { handled: new Set(['needs_info:pantry/311']) }).get('pantry'), 1);
+});
+
+test('stepSelection moves through the sidebar and clamps at the ends', () => {
+  const order = ['home', 'a', 'b'];
+  assert.equal(stepSelection(order, null, 1), 'a');
+  assert.equal(stepSelection(order, 'home', -1), 'home');
+  assert.equal(stepSelection(order, 'a', 1), 'b');
+  assert.equal(stepSelection(order, 'b', 1), 'b');
+  assert.equal(stepSelection(order, 'gone', 1), 'home');
+  assert.equal(stepSelection([], 'a', 1), null);
+});
+
+test('composeReply joins the picked option and the note', () => {
+  assert.equal(composeReply('Merge by UPC', ''), 'Merge by UPC');
+  assert.equal(composeReply(null, '  my words '), 'my words');
+  assert.equal(composeReply('Merge by UPC', 'and add a test'), 'Merge by UPC\n\nand add a test');
+  assert.equal(composeReply(null, '   '), '');
+});
+
+test('actionButtons for a reply follow what is picked or typed', () => {
+  const opts = ['Merge by UPC', 'New rows'];
+  let [b] = actionButtons({ kind: 'question', actions: ['reply'], options: opts });
+  assert.deepEqual([b.label, b.disabled, b.primary], ['Pick an option or write a reply', true, true]);
+  [b] = actionButtons({ kind: 'question', actions: ['reply'], options: opts, picked: 'New rows' });
+  assert.deepEqual([b.label, b.disabled, b.text], ['Answer "New rows" and resume', false, 'New rows']);
+  [b] = actionButtons({ kind: 'question', actions: ['reply'], options: opts, note: 'neither' });
+  assert.deepEqual([b.label, b.text], ['Send reply and resume', 'neither']);
+  [b] = actionButtons({ kind: 'question', actions: ['reply'], options: opts, picked: 'New rows', note: 'why' });
+  assert.equal(b.text, 'New rows\n\nwhy');
+  [b] = actionButtons({ kind: 'question', actions: ['reply'] });
+  assert.equal(b.label, 'Write a reply to send');
+});
+
+test('actionButtons for plans, retries, resolve and code review', () => {
+  const plan = actionButtons({ kind: 'plan_approval', actions: ['approve_plan', 'reply'] });
+  assert.deepEqual(plan.map((b) => [b.action, b.label, b.disabled, b.primary]), [['approve_plan', 'Approve plan', false, true], ['reply', 'Send as feedback', true, false]]);
+  const planNote = actionButtons({ kind: 'plan_approval', actions: ['approve_plan', 'reply'], note: 'split it' });
+  assert.equal(planNote[0].text, 'split it');
+  assert.equal(planNote[1].disabled, false);
+  assert.equal(actionButtons({ kind: 'failed', actions: ['retry'] })[0].label, 'Retry');
+  assert.equal(actionButtons({ kind: 'failed', actions: ['retry'] })[0].text, undefined);
+  assert.deepEqual(actionButtons({ kind: 'failed', actions: ['retry'], note: 'await it' }).map((b) => [b.label, b.text]), [['Retry with this hint', 'await it']]);
+  assert.deepEqual(actionButtons({ kind: 'attention', actions: ['resolve', 'retry'] }).map((b) => [b.action, b.primary]), [['retry', true], ['resolve', false]]);
+  const review = actionButtons({ kind: 'code_review', actions: ['reply'] });
+  assert.deepEqual([review[0].label, review[0].primary, review[0].disabled], ['Send back with feedback', false, true]);
+  assert.deepEqual(actionButtons({ kind: 'handoff', actions: [] }), []);
+  assert.equal(acceptsText(['resolve']), false);
+  assert.equal(acceptsText(['retry']), true);
+  assert.equal(acceptsText(['retry', 'resolve'], 'attention'), false);
+  assert.equal(actionButtons({ kind: 'attention', actions: ['retry'], note: 'ignored' })[0].text, undefined);
+});
+
+test('afterLine says what will happen', () => {
+  assert.match(afterLine(att(), ['reply']), /posted as a comment on pantry #311/);
+  assert.match(afterLine(att({ task_key: 'docs-site/loop/weekly-link-check', repo_id: 'docs-site', issue_number: null }), ['reply']), /weekly-link-check loop/);
+  assert.match(afterLine(att({ kind: 'code_review' }), []), /GitHub/);
+  assert.match(afterLine(att({ kind: 'system', reason: 'storage_blocked' }), []), /Nothing to answer/);
+});
+
+test('Home sentences', () => {
+  assert.equal(joinList(['a']), 'a');
+  assert.equal(joinList(['a', 'b', 'c']), 'a, b and c');
+  assert.equal(briefSentence({ you: 1, stuck: 2, running: 3, repos: 7 }), '1 thing needs you, 2 stuck, and 3 running across 7 repositories.');
+  assert.equal(briefSentence({ you: 0, stuck: 0, running: 0, repos: 1, repo: 'pantry' }), 'Nothing needs you, 0 stuck, and 0 running in pantry.');
+  const line = healthLine(overview);
+  assert.match(line, /^\d+ things off: /);
+  assert.equal(healthLine({ orchestrator: { alive: true, level: 'ok', shutting_down: false }, repos: [] }), 'All healthy');
+  assert.equal(healthLine({ orchestrator: { alive: false, level: 'bad', shutting_down: false }, repos: [] }), '1 thing off: orchestrator not running');
+  assert.deepEqual(repoStateLine({ enabled: true, flags: [] }), { text: 'Healthy', level: 'ok' });
+  assert.deepEqual(repoStateLine({ enabled: false, flags: [] }), { text: 'Disabled', level: 'ok' });
+  assert.deepEqual(repoStateLine({ enabled: true, flags: [{ kind: 'pool_exhausted', level: 'warn', message: 'Full' }] }), { text: 'Full', level: 'ok' });
+  assert.deepEqual(
+    repoStateLine({ enabled: true, flags: [{ kind: 'dispatch_deferred', level: 'warn', message: 'Deferred' }, { kind: 'storage_blocked', level: 'bad', message: 'Disk low' }] }),
+    { text: 'Disk low (+1 more)', level: 'bad' },
+  );
+});
+
+test('sinceLastLooked counts what changed after the last visit', () => {
+  const now = Date.parse('2026-11-10T15:00:00.000Z');
+  const lastVisit = '2026-11-10T13:00:00.000Z';
+  const recentDone = [{ updated_at: '2026-11-10T14:00:00.000Z' }, { updated_at: '2026-11-10T14:30:00.000Z' }, { updated_at: '2026-11-10T12:00:00.000Z' }];
+  const attention = [
+    att({ id: 'q', since: '2026-11-10T14:10:00.000Z' }),
+    att({ id: 'f', kind: 'failed', since: '2026-11-10T14:20:00.000Z' }),
+    att({ id: 'l', kind: 'system', reason: 'provider_backoff', repo_id: 'pantry', title: 'Codex usage limit reached', since: '2026-11-10T14:40:00.000Z' }),
+    att({ id: 'old', since: '2026-11-10T10:00:00.000Z' }),
+  ];
+  assert.equal(
+    sinceLastLooked({ lastVisit, now, recentDone, attention }),
+    'Since you last looked, 2h ago: 2 tasks finished, 1 new thing needs you, 1 task failed and pantry: codex usage limit reached.',
+  );
+  assert.equal(sinceLastLooked({ lastVisit: null, now, recentDone, attention }), null);
+  assert.equal(sinceLastLooked({ lastVisit: '2026-11-10T14:59:00.000Z', now, recentDone, attention }), null);
+  assert.equal(sinceLastLooked({ lastVisit: 'garbage', now, recentDone, attention }), null);
+});
+
+test('loopState', () => {
+  const now = Date.parse('2026-11-10T15:00:00.000Z');
+  assert.equal(loopState({ status: 'agent-running' }, now).next, 'running');
+  assert.equal(loopState({ status: 'paused' }, now).level, 'warn');
+  assert.equal(loopState({ status: 'failed' }, now).next, 'stopped');
+  assert.equal(loopState({ status: 'completed', next_due_at: '2026-11-10T14:00:00.000Z' }, now).next, 'due');
+  assert.equal(loopState({ status: 'completed', next_due_at: '2026-11-10T16:00:00.000Z' }, now).next, 'scheduled');
+  assert.equal(loopState({ status: 'never-run', next_due_at: null }, now).next, 'none');
+});

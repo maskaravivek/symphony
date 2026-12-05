@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseHash, matchRoute, buildHash, taskHref, splitTaskKey, taskApiPath, repoHref, sameRoute } from './router.js';
+import { parseHash, matchRoute, buildHash, taskHref, splitTaskKey, taskApiPath, repoHref, sameRoute, isInboxRoute, selectionFromRoute, selectionHash } from './router.js';
 
 test('parseHash splits path and query', () => {
   assert.deepEqual(parseHash(''), { path: '/', query: {} });
@@ -46,4 +46,29 @@ test('sameRoute ignores query', () => {
   assert.ok(sameRoute(matchRoute('/repo/a'), matchRoute('/repo/a')));
   assert.ok(!sameRoute(matchRoute('/repo/a'), matchRoute('/repo/b')));
   assert.ok(!sameRoute(matchRoute('/'), matchRoute('/history')));
+});
+
+test('inbox routes: Home, tasks and notices are addressable selections', () => {
+  assert.deepEqual(matchRoute('/home'), { name: 'home', params: {} });
+  assert.deepEqual(matchRoute('/notice/needs_info%3Apantry%2F311'), { name: 'notice', params: { id: 'needs_info:pantry/311' } });
+  for (const p of ['/', '/home', '/task/a/1', '/task/a/loop/x', '/notice/z']) assert.ok(isInboxRoute(matchRoute(p)), p);
+  for (const p of ['/repo/a', '/history', '/events', '/nope']) assert.ok(!isInboxRoute(matchRoute(p)), p);
+  assert.equal(selectionFromRoute(matchRoute('/')), null);
+  assert.equal(selectionFromRoute(matchRoute('/home')), 'home');
+  assert.equal(selectionFromRoute(matchRoute('/task/mdedit/1144')), 'task:mdedit/1144');
+  assert.equal(selectionFromRoute(matchRoute('/task/docs-site/loop/weekly-link-check')), 'task:docs-site/loop/weekly-link-check');
+  assert.equal(selectionFromRoute(matchRoute('/notice/attention%3Aatt_1')), 'notice:attention:att_1');
+});
+
+test('selectionHash round-trips through the router and keeps the repo filter', () => {
+  assert.equal(selectionHash(null), '#/');
+  assert.equal(selectionHash(null, { repo: 'pantry' }), '#/?repo=pantry');
+  assert.equal(selectionHash('home', { repo: 'pantry' }), '#/home?repo=pantry');
+  assert.equal(selectionHash('task:mdedit/1144'), '#/task/mdedit/1144');
+  assert.equal(selectionHash('task:docs-site/loop/weekly-link-check', { repo: 'docs-site' }), '#/task/docs-site/loop/weekly-link-check?repo=docs-site');
+  for (const sel of ['home', 'task:mdedit/1144', 'task:docs-site/loop/w', 'notice:needs_info:pantry/311', 'notice:a b?c#d']) {
+    const { path, query } = parseHash(selectionHash(sel, { repo: 'r' }));
+    assert.equal(selectionFromRoute(matchRoute(path)), sel, sel);
+    assert.equal(query.repo, 'r');
+  }
 });

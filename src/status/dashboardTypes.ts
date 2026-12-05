@@ -263,6 +263,82 @@ export interface AttentionItem {
   pr_url: string | null;
   workspace_path: string | null;
   since: string | null;
+  /** Added by INBOX: what sort of thing this is, so the UI can label it and pick the right controls. */
+  kind?: InboxKind;
+  /** Added by INBOX: the agent's own question (from its SYMPHONY_PAUSE block), when it asked one. */
+  question?: InboxQuestion | null;
+  /** Added by INBOX: the agent's last message as markdown, without the pause block, trimmed to ~2000 chars. */
+  context?: string | null;
+  /** Added by INBOX: what the dashboard may do about this item. Empty or absent means link out only. */
+  actions?: InboxAction[];
+  /** Added by INBOX: id in the shared attention store (`src/attention`), for `kind: 'attention'`. */
+  attention_id?: string | null;
+  /** Added by INBOX: what the user is asked to do, in the attention store's own words. */
+  required_action?: string | null;
+  /** Added by INBOX: when the Telegram bridge delivered this item, if it did (attention store items only). */
+  telegram_notified_at?: string | null;
+}
+
+// ---------------------------------------------------------------------------
+// Inbox: what Symphony asks of the user, and what the dashboard can do about it
+// ---------------------------------------------------------------------------
+
+/**
+ * `question`: a paused task or loop asked something (needs-info).
+ * `plan_approval`: a planning run finished and waits for "implement" or feedback.
+ * `grooming_decision`: grooming handed the issue to a human for a decision.
+ * `code_review`: a PR is ready for, or blocked on, human review.
+ * `handoff`: an interactive pause or other handoff that is handled outside the dashboard.
+ * `failed`: a task or loop stopped after its retries.
+ * `attention`: an item from the shared attention store (connection, permission, decision, deadline, ...).
+ * `system`: capacity, storage, backoff and similar notices nobody can answer from here.
+ */
+export type InboxKind = 'question' | 'plan_approval' | 'grooming_decision' | 'code_review' | 'handoff' | 'failed' | 'attention' | 'system';
+
+/**
+ * `reply`: post the user's text on the issue (or record it for the loop) and requeue the task.
+ * `approve_plan`: like reply, and also lets a finished planning run go on to implementation; text is optional.
+ * `retry`: requeue a stopped task; text is an optional hint posted first.
+ * `resolve`: close an attention store item.
+ */
+export type InboxAction = 'reply' | 'approve_plan' | 'retry' | 'resolve';
+
+export interface InboxQuestion {
+  text: string;
+  options: string[];
+  reason: string | null;
+}
+
+/** Body of `POST /api/actions/task`. */
+export interface TaskActionRequest {
+  task_key: TaskKey;
+  action: 'reply' | 'approve_plan' | 'retry';
+  /** Required for `reply`; optional for the others. Plain text or markdown, at most 8000 chars. */
+  text?: string;
+}
+
+/** Body of `POST /api/actions/attention`. */
+export interface AttentionActionRequest {
+  id: string;
+  action: 'resolve' | 'retry';
+}
+
+/** Answer of both action routes. Errors use `ApiError` with a 4xx/5xx status instead. */
+export interface ActionResult {
+  ok: true;
+  /** False when the text was saved but the task could not be requeued (labels, state, a newer run). */
+  resumed: boolean;
+  /** One sentence for the user, e.g. "Answer posted on #311. The agent will resume at the next poll." */
+  message: string;
+}
+
+/** Counts since local midnight, from the episode stores. */
+export interface TodayStats {
+  since: string;
+  merged: number;
+  completed: number;
+  failed: number;
+  paused: number;
 }
 
 export interface EpicChildSummary {
@@ -316,6 +392,8 @@ export interface OverviewState {
   recent_done: TaskSummary[];
   /** Enabled scheduled loops across repos, soonest `next_due_at` first (unknown due time last). */
   loops: LoopSummary[];
+  /** Added by INBOX: what happened today; null when no episode store could be read. */
+  today?: TodayStats | null;
 }
 
 // ---------------------------------------------------------------------------

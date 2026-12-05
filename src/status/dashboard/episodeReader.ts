@@ -144,6 +144,19 @@ export class EpisodeReader {
     return query.order === 'asc' ? events.reverse() : events;
   }
 
+  /** Number of rows per event name created at or after `since` (one indexed aggregate, no payloads). */
+  countEvents(events: string[], since: string): Map<string, number> {
+    const counts = new Map<string, number>();
+    if (events.length === 0) return counts;
+    const rows = this.all<{ event: string; count: number }>(
+      `SELECT event, COUNT(*) AS count FROM episode_events
+       WHERE event IN (${events.map(() => '?').join(', ')}) AND created_at >= ? GROUP BY event`,
+      [...events, since],
+    );
+    for (const row of rows) counts.set(row.event, Number(row.count));
+    return counts;
+  }
+
   latestEvent(event: string, episodeId: string): EpisodeEvent | null {
     const rows = this.all<EpisodeEventRow>(
       `SELECT sequence, repo_id, episode_id, event, payload_json, created_at FROM episode_events

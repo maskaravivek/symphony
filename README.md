@@ -20,7 +20,7 @@ flowchart TD
     gates -->|Otherwise| review["PR stays open"]
 ```
 
-Symphony can run Codex and Claude Code in parallel, retry interrupted work, and track runs in a local read-only dashboard. Workflows can also enable PR review handling and automatic merging.
+Symphony can run Codex and Claude Code in parallel, retry interrupted work, and track runs in a local dashboard where you can also answer agents' questions. Workflows can also enable PR review handling and automatic merging.
 
 ## Quick start
 

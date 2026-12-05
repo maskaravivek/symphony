@@ -15,6 +15,7 @@ import type {
 import { readOrchestratorHeartbeat } from '../heartbeat.js';
 import { loadAllLocal, type ReadModelOptions } from './context.js';
 import { numberField } from './episodeReader.js';
+import { enrichAttention, loadStoreAttention, todayStats } from './inbox.js';
 import { artifactPathsFor, isRetryExhausted, isRunningStatus, levelRank, type RepoLocalState } from './localState.js';
 import type { DashboardSources } from './sources.js';
 
@@ -367,7 +368,8 @@ const WAITING_REASONS = new Set<AttentionReason>(['waiting_human', 'ready_for_re
  */
 function foldMergeBlocks(items: AttentionItem[]): AttentionItem[] {
   const waiting = new Map<string, AttentionItem>();
-  for (const item of items) if (item.task_key && WAITING_REASONS.has(item.reason)) waiting.set(item.task_key, item);
+  // Attention store items borrow `waiting_human` but are their own thing; they never absorb a merge block.
+  for (const item of items) if (item.task_key && WAITING_REASONS.has(item.reason) && item.kind !== 'attention') waiting.set(item.task_key, item);
   const folded: AttentionItem[] = [];
   for (const item of items) {
     const target = item.reason === 'merge_blocked' && item.task_key ? waiting.get(item.task_key) : undefined;
@@ -476,11 +478,13 @@ export function upcomingLoops(loops: LoopSummary[]): LoopSummary[] {
 
 export async function loadOverviewState(sources: DashboardSources, options: ReadModelOptions = {}): Promise<OverviewState> {
   const now = options.now ?? new Date();
-  const [locals, heartbeat] = await Promise.all([
+  const [locals, heartbeat, storeItems] = await Promise.all([
     loadAllLocal(sources, { ...options, now }),
     readOrchestratorHeartbeat(sources.control_dir).catch(() => null),
+    loadStoreAttention(sources),
   ]);
-  const running = await runningTasks(locals, { allowedRoots: sources.allowed_roots, symphonyArtifactsOnly: true }, now);
+  const access: ArtifactAccess = { allowedRoots: sources.allowed_roots, symphonyArtifactsOnly: true };
+  const running = await runningTasks(locals, access, now);
   const orchestrator = orchestratorHealth(heartbeat, sources, running.length, now);
 
   const items: AttentionItem[] = [];
@@ -497,7 +501,9 @@ export async function loadOverviewState(sources: DashboardSources, options: Read
     );
   }
   for (const local of locals) items.push(...taskAttention(local), ...repoAttention(local, now));
+  items.push(...storeItems);
   const attention = sortAttention(items);
+  await enrichAttention(attention, locals, access);
 
   const repos = locals
     .map((local) => local.summary)
@@ -527,5 +533,6 @@ export async function loadOverviewState(sources: DashboardSources, options: Read
     upcoming: upcomingTasks(allTasks),
     recent_done: recentDoneTasks(allTasks, now),
     loops: upcomingLoops(locals.flatMap((local) => local.loops)),
+    today: todayStats(sources, now),
   };
 }

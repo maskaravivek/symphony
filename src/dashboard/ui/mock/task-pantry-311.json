@@ -1,0 +1,115 @@
+{
+  "generated_at": "2026-11-10T15:00:00.000Z",
+  "task": {
+    "task_key": "pantry/311",
+    "kind": "issue",
+    "lifecycle": "needs-info",
+    "repo_id": "pantry",
+    "issue_number": 311,
+    "issue_identifier": "mangoappstudio/pantry#311",
+    "issue_url": "https://github.com/mangoappstudio/pantry/issues/311",
+    "loop_id": null,
+    "title": "Add barcode scanning to pantry import",
+    "status": "paused",
+    "labels": [
+      "symphony",
+      "needs-info"
+    ],
+    "feature_labels": [],
+    "agent_provider": "claude",
+    "agent_mode": "autonomous",
+    "attempt": 1,
+    "pr_number": null,
+    "pr_url": null,
+    "updated_at": "2026-11-10T13:56:00.000Z",
+    "last_error": null,
+    "retry_not_before": null,
+    "retry_reason": null,
+    "pause_reason": "needs_info: agent asked a question",
+    "workspace_path": "/Users/vivek/.symphony/workspaces/pantry/_pool_1",
+    "stale": false,
+    "epic_progress": null
+  },
+  "run_state": null,
+  "timeline": [
+    {
+      "at": "2026-11-10T13:02:00.000Z",
+      "event": "workflow.started",
+      "kind": "workflow",
+      "level": "ok",
+      "summary": "Picked up #311 from the queue",
+      "payload": {}
+    },
+    {
+      "at": "2026-11-10T13:03:00.000Z",
+      "event": "agent.started",
+      "kind": "agent",
+      "level": "ok",
+      "summary": "claude started an autonomous session",
+      "payload": {}
+    },
+    {
+      "at": "2026-11-10T13:48:00.000Z",
+      "event": "verification.passed",
+      "kind": "verification",
+      "level": "ok",
+      "summary": "Scanner and import built; 14 tests pass",
+      "payload": {}
+    },
+    {
+      "at": "2026-11-10T13:56:00.000Z",
+      "event": "workflow.paused",
+      "kind": "workflow",
+      "level": "warn",
+      "summary": "Paused with a question before the migration",
+      "payload": {}
+    }
+  ],
+  "sessions": [
+    {
+      "session_id": "019a7b90",
+      "attempt": 1,
+      "mode": "autonomous",
+      "provider": "claude",
+      "created_at": "2026-11-10T13:14:00.000Z",
+      "finished_at": "2026-11-10T14:20:00.000Z",
+      "phase": "finished",
+      "agent_outcome": "completed",
+      "workflow_outcome": "paused",
+      "artifact_dir": "/Users/vivek/.symphony/workspaces/mdedit/_pool_2/.symphony/runs/20261110T135400-2-019a7b90",
+      "artifacts": {
+        "prompt": "/Users/vivek/.symphony/workspaces/mdedit/_pool_2/.symphony/runs/20261110T135400-2-019a7b90/prompt.md",
+        "agent_log": "/Users/vivek/.symphony/workspaces/mdedit/_pool_2/.symphony/runs/20261110T135400-2-019a7b90/agent.jsonl",
+        "agent_stderr": "/Users/vivek/.symphony/workspaces/mdedit/_pool_2/.symphony/runs/20261110T135400-2-019a7b90/agent.stderr.log",
+        "last_message": "/Users/vivek/.symphony/workspaces/mdedit/_pool_2/.symphony/runs/20261110T135400-2-019a7b90/last_message.md",
+        "verification": "/Users/vivek/.symphony/workspaces/mdedit/_pool_2/.symphony/runs/20261110T135400-2-019a7b90/verification.json",
+        "manifest": "/Users/vivek/.symphony/workspaces/mdedit/_pool_2/.symphony/runs/20261110T135400-2-019a7b90/manifest.json"
+      },
+      "usage": {
+        "input_tokens": 1840000,
+        "cached_input_tokens": 1612000,
+        "output_tokens": 26400,
+        "turns": 38
+      }
+    }
+  ],
+  "artifacts": {
+    "prompt": "/Users/vivek/.symphony/workspaces/mdedit/_pool_2/.symphony/runs/20261110T135400-2-019a7b90/prompt.md",
+    "agent_log": "/Users/vivek/.symphony/workspaces/mdedit/_pool_2/.symphony/runs/20261110T135400-2-019a7b90/agent.jsonl",
+    "agent_stderr": "/Users/vivek/.symphony/workspaces/mdedit/_pool_2/.symphony/runs/20261110T135400-2-019a7b90/agent.stderr.log",
+    "last_message": "/Users/vivek/.symphony/workspaces/mdedit/_pool_2/.symphony/runs/20261110T135400-2-019a7b90/last_message.md",
+    "verification": "/Users/vivek/.symphony/workspaces/mdedit/_pool_2/.symphony/runs/20261110T135400-2-019a7b90/verification.json",
+    "manifest": "/Users/vivek/.symphony/workspaces/mdedit/_pool_2/.symphony/runs/20261110T135400-2-019a7b90/manifest.json"
+  },
+  "grooming": null,
+  "verification": null,
+  "pull_request": null,
+  "epic": null,
+  "loop": null,
+  "commands": {
+    "cd": "cd /Users/vivek/.symphony/workspaces/pantry/_pool_1",
+    "resume": "cd /Users/vivek/.symphony/workspaces/pantry/_pool_1 && claude --resume 7f3c2a",
+    "exec": null,
+    "editor_url": "vscode://file/Users/vivek/.symphony/workspaces/pantry/_pool_1"
+  }
+}

@@ -11,6 +11,9 @@ import { loadOverviewState } from '../status/dashboard/overviewState.js';
 import { loadRepoState } from '../status/dashboard/repoState.js';
 import { resolveDashboardSources, type DashboardSources } from '../status/dashboard/sources.js';
 import { loadTaskDetail } from '../status/dashboard/taskState.js';
+import { attentionDirFor } from '../attention/attention.js';
+import type { ApiError } from '../status/dashboardTypes.js';
+import { createDashboardActions, DashboardActionError, type DashboardActionBackend } from './actions.js';
 import { readAgentLog } from './agentLog.js';
 import { ArtifactAccessError, readArtifactChunk, tailArtifact, type ArtifactAccess } from './artifacts.js';
 import { locateUiDir, resolveUiPath, sendStaticFile } from './static.js';
@@ -32,7 +35,22 @@ export interface DashboardServerOptions {
   /** Override the GitHub cache (tests). */
   githubCache?: DashboardGithubCache;
   staleAfterMs?: number;
+  /**
+   * Backend for `POST /api/actions/*` (tests inject a fake). Defaults to the Telegram bridge's
+   * backend (`createBridgeBackend`), created on the first action and reused.
+   */
+  actionBackend?: () => Promise<DashboardActionBackend>;
+  /**
+   * Extra browser origins (e.g. `https://dash.example.com`) allowed to post actions. Needed when a
+   * proxy rewrites Host (a Cloudflare tunnel with `httpHostHeader: localhost`), since otherwise the
+   * Origin must match the request's Host.
+   */
+  allowedOrigins?: string[];
 }
+
+/** Largest accepted action request body. */
+export const MAX_ACTION_BODY_BYTES = 64 * 1024;
+const ACTION_ROUTES = new Set(['/api/actions/task', '/api/actions/attention']);
 
 export interface StartedDashboardServer {
   server: Server;
@@ -91,6 +109,66 @@ function errorStatus(err: unknown): number {
   if (err instanceof ArtifactAccessError) return err.status;
   const status = typeof err === 'object' && err && 'status' in err ? Number((err as { status?: unknown }).status) : Number.NaN;
   return [400, 403, 404].includes(status) ? status : 500;
+}
+
+function normalizeOrigin(value: string): string | null {
+  try {
+    const url = new URL(value);
+    return url.protocol === 'http:' || url.protocol === 'https:' ? url.origin.toLowerCase() : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * CSRF guard for write routes. A cross-site page cannot send the custom header without a CORS
+ * preflight, which this server never approves; the Origin check is a second line of defence.
+ */
+function actionRequestRejection(req: IncomingMessage, allowedOrigins: Set<string>): string | null {
+  const contentType = (req.headers['content-type'] ?? '').split(';')[0]!.trim().toLowerCase();
+  if (contentType !== 'application/json') return 'Content-Type must be application/json';
+  if (req.headers['x-symphony-action'] !== '1') return 'missing X-Symphony-Action header';
+  const origin = req.headers.origin;
+  if (origin !== undefined) {
+    const normalized = normalizeOrigin(origin);
+    const host = (req.headers.host ?? '').toLowerCase();
+    const sameHost = normalized !== null && host !== '' && new URL(normalized).host === host;
+    if (!sameHost && !(normalized !== null && allowedOrigins.has(normalized))) return 'cross-origin requests are not allowed';
+  }
+  return null;
+}
+
+/** Resolves to null once the body exceeds `limit` bytes (the rest is left unread). */
+function readBody(req: IncomingMessage, limit: number): Promise<Buffer | null> {
+  return new Promise((resolve, reject) => {
+    const declared = Number(req.headers['content-length']);
+    if (Number.isFinite(declared) && declared > limit) {
+      resolve(null);
+      return;
+    }
+    const chunks: Buffer[] = [];
+    let size = 0;
+    let settled = false;
+    const onData = (chunk: Buffer) => {
+      size += chunk.length;
+      if (size > limit) {
+        settled = true;
+        req.off('data', onData);
+        resolve(null);
+        return;
+      }
+      chunks.push(chunk);
+    };
+    req.on('data', onData);
+    req.on('end', () => {
+      if (!settled) resolve(Buffer.concat(chunks));
+      settled = true;
+    });
+    req.on('error', (err) => {
+      if (!settled) reject(err);
+      settled = true;
+    });
+  });
 }
 
 const UI_MISSING_HTML = `<!doctype html>
@@ -196,11 +274,82 @@ export function createDashboardRequestHandler(options: Omit<DashboardServerOptio
     writeJson(res, 404, { error: 'not found' }, head);
   }
 
+  let backendPromise: Promise<DashboardActionBackend> | null = null;
+  const actionBackend = (): Promise<DashboardActionBackend> => {
+    backendPromise ??= (options.actionBackend ?? (async () => {
+      // Loaded lazily: the bridge backend pulls in GitHub and Telegram modules a read-only dashboard never needs.
+      const { createBridgeBackend } = await import('../telegram/runBridge.js');
+      return createBridgeBackend({ config: options.config, workflow: options.workflow });
+    }))().catch((err: unknown) => {
+      backendPromise = null; // Retry on the next action, e.g. after the config is fixed.
+      throw err;
+    });
+    return backendPromise;
+  };
+  const actions = createDashboardActions({
+    backend: actionBackend,
+    attentionDir: attentionDirFor(path.resolve(options.config ?? options.workflow ?? 'WORKFLOW.md')),
+    onChange: (repoId) => stream.emit({ at: new Date().toISOString(), scope: 'local', repo_id: repoId }),
+  });
+  const allowedOrigins = new Set((options.allowedOrigins ?? []).map((origin) => {
+    const normalized = normalizeOrigin(origin);
+    if (!normalized) throw new Error(`Invalid allowed origin: ${origin} (expected e.g. https://dash.example.com)`);
+    return normalized;
+  }));
+
+  async function handleAction(req: IncomingMessage, res: ServerResponse, route: string): Promise<void> {
+    const rejection = actionRequestRejection(req, allowedOrigins);
+    if (rejection) {
+      req.resume();
+      writeJson(res, 403, { error: rejection } satisfies ApiError);
+      return;
+    }
+    let raw: Buffer | null;
+    try {
+      raw = await readBody(req, MAX_ACTION_BODY_BYTES);
+    } catch {
+      if (!res.headersSent) writeJson(res, 400, { error: 'could not read the request body' } satisfies ApiError);
+      return;
+    }
+    if (raw === null) {
+      res.setHeader('Connection', 'close');
+      req.resume();
+      writeJson(res, 413, { error: `request body must be at most ${MAX_ACTION_BODY_BYTES} bytes` } satisfies ApiError);
+      return;
+    }
+    let body: unknown;
+    try {
+      body = JSON.parse(raw.toString('utf8'));
+    } catch {
+      writeJson(res, 400, { error: 'request body must be valid JSON' } satisfies ApiError);
+      return;
+    }
+    try {
+      const result = route === '/api/actions/task' ? await actions.task(body) : await actions.attention(body);
+      writeJson(res, 200, result);
+    } catch (err) {
+      if (err instanceof DashboardActionError) {
+        writeJson(res, err.status, { error: err.message } satisfies ApiError);
+        return;
+      }
+      // Provider errors can contain tokens or private task content: neither log nor return them.
+      // eslint-disable-next-line no-console
+      console.error(`Dashboard action ${route} failed. Check GitHub access and the Symphony configuration.`);
+      writeJson(res, 500, { error: 'The action could not be completed. Nothing more is known here; check GitHub access and try again.' } satisfies ApiError);
+    }
+  }
+
   const handler = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const method = req.method ?? 'GET';
+    const route = (req.url ?? '/').split('?')[0]!;
+    if (method === 'POST' && ACTION_ROUTES.has(route)) {
+      await handleAction(req, res, route);
+      return;
+    }
     if (method !== 'GET' && method !== 'HEAD') {
-      res.setHeader('Allow', 'GET, HEAD');
-      writeJson(res, 405, { error: 'readonly dashboard only supports GET requests' });
+      const actionRoute = ACTION_ROUTES.has(route);
+      res.setHeader('Allow', actionRoute ? 'POST' : 'GET, HEAD');
+      writeJson(res, 405, { error: actionRoute ? 'this route only accepts POST requests' : 'this dashboard route only supports GET and HEAD requests' });
       return;
     }
     const head = method === 'HEAD';

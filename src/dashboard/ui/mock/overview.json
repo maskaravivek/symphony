@@ -22,55 +22,10 @@
     "running": 3,
     "queued": 9,
     "retrying": 2,
-    "attention": 10,
-    "attention_bad": 3
+    "attention": 17,
+    "attention_bad": 4
   },
   "attention": [
-    {
-      "id": "retry_exhausted:mdedit/1144",
-      "reason": "retry_exhausted",
-      "level": "bad",
-      "repo_id": "mdedit",
-      "task_key": "mdedit/1144",
-      "title": "Export to PDF drops embedded images",
-      "detail": "Attempt 2 failed verification: 2 tests failing in src/export/pdf.test.ts (expected 4 embedded images, received 0). Retries exhausted after 2 attempts; symphony:failed label applied and the workspace was kept for inspection.",
-      "issue_number": 1144,
-      "issue_url": "https://github.com/mangoappstudio/mdedit/issues/1144",
-      "pr_number": null,
-      "pr_url": null,
-      "workspace_path": "/Users/vivek/.symphony/workspaces/mdedit/_pool_2",
-      "since": "2026-11-10T14:22:00.000Z"
-    },
-    {
-      "id": "protected_workspace:mdedit/_pool_3",
-      "reason": "protected_workspace",
-      "level": "bad",
-      "repo_id": "mdedit",
-      "task_key": "mdedit/1098",
-      "title": "Workspace _pool_3 is protected",
-      "detail": "Preserving protected linked workspace /Users/vivek/.symphony/workspaces/mdedit/_pool_3: 4 uncommitted files (src/sync/merge.ts, src/sync/merge.test.ts, docs/sync.md, package.json). The terminal sweep will not clean it until you commit, stash or discard.",
-      "issue_number": 1098,
-      "issue_url": "https://github.com/mangoappstudio/mdedit/issues/1098",
-      "pr_number": null,
-      "pr_url": null,
-      "workspace_path": "/Users/vivek/.symphony/workspaces/mdedit/_pool_3",
-      "since": "2026-11-10T11:50:00.000Z"
-    },
-    {
-      "id": "storage_blocked:ledger",
-      "reason": "storage_blocked",
-      "level": "bad",
-      "repo_id": "ledger",
-      "task_key": null,
-      "title": "Storage below minimum",
-      "detail": "Free space 12.4 GiB is below the 20 GiB minimum; dispatch is paused for ledger until space is freed.",
-      "issue_number": null,
-      "issue_url": null,
-      "pr_number": null,
-      "pr_url": null,
-      "workspace_path": "/Users/vivek/.symphony/workspaces/ledger",
-      "since": "2026-11-10T13:25:00.000Z"
-    },
     {
       "id": "needs_info:pantry/311",
       "reason": "needs_info",
@@ -78,13 +33,113 @@
       "repo_id": "pantry",
       "task_key": "pantry/311",
       "title": "Add barcode scanning to pantry import",
-      "detail": "Agent asked: should scanned items merge into existing entries by UPC, or always create new rows? Reply on the issue and remove the needs-info label.",
+      "detail": "Agent asked whether scanned items should merge by UPC or always create new rows.",
       "issue_number": 311,
       "issue_url": "https://github.com/mangoappstudio/pantry/issues/311",
       "pr_number": null,
       "pr_url": null,
       "workspace_path": null,
-      "since": "2026-11-10T13:56:00.000Z"
+      "since": "2026-11-10T13:56:00.000Z",
+      "kind": "question",
+      "question": {
+        "text": "Should scanned items merge into existing entries by UPC, or always create new rows?",
+        "options": [
+          "Merge by UPC",
+          "Always create new rows"
+        ],
+        "reason": null
+      },
+      "context": "The import works both ways and **both have tests**. Merging needs a unique index on `upc`, so I stopped before writing the migration.\n\n- Merge by UPC: a repeat scan raises the quantity; adds a migration.\n- New rows: no migration; duplicates are possible.",
+      "actions": [
+        "reply"
+      ],
+      "attention_id": null,
+      "required_action": null,
+      "telegram_notified_at": "2026-11-10T13:56:30.000Z"
+    },
+    {
+      "id": "needs_info:atlas-api/88",
+      "reason": "needs_info",
+      "level": "warn",
+      "repo_id": "atlas-api",
+      "task_key": "atlas-api/88",
+      "title": "Export projects as CSV: needs info",
+      "detail": "Agent asked what to name the export file when a project has no slug.",
+      "issue_number": 88,
+      "issue_url": "https://github.com/mangoappstudio/atlas-api/issues/88",
+      "pr_number": null,
+      "pr_url": null,
+      "workspace_path": null,
+      "since": "2026-11-10T14:31:00.000Z",
+      "kind": "question",
+      "question": {
+        "text": "What should the export file be called when a project has no slug?",
+        "options": [],
+        "reason": null
+      },
+      "context": "Projects created before March have no slug. Everything else is done; the file name is the last open point.",
+      "actions": [
+        "reply"
+      ],
+      "attention_id": null,
+      "required_action": null,
+      "telegram_notified_at": "2026-11-10T14:31:20.000Z"
+    },
+    {
+      "id": "waiting_human:mdedit/1180",
+      "reason": "waiting_human",
+      "level": "warn",
+      "repo_id": "mdedit",
+      "task_key": "mdedit/1180",
+      "title": "Move sync to a CRDT-based merge: waiting for human",
+      "detail": "The plan replaces the three-way merge with a CRDT and changes the storage format. Approve it before I write code?",
+      "issue_number": 1180,
+      "issue_url": "https://github.com/mangoappstudio/mdedit/issues/1180",
+      "pr_number": null,
+      "pr_url": null,
+      "workspace_path": null,
+      "since": "2026-11-10T09:31:00.000Z",
+      "kind": "plan_approval",
+      "question": null,
+      "context": "Nothing is written yet. The plan is posted on the issue and touches **sync**, **storage** and the **export path**.\n\n1. Add the CRDT document model behind a flag.\n2. Convert old documents on first open (one-way).\n3. Remove the three-way merge.\n4. Ship as 4 stacked pull requests.",
+      "actions": [
+        "approve_plan",
+        "reply"
+      ],
+      "attention_id": null,
+      "required_action": null,
+      "telegram_notified_at": null
+    },
+    {
+      "id": "waiting_human:ledger/47",
+      "reason": "waiting_human",
+      "level": "warn",
+      "repo_id": "ledger",
+      "task_key": "ledger/47",
+      "title": "Recurring transactions: waiting for human",
+      "detail": "Grooming found two separable changes in this issue.",
+      "issue_number": 47,
+      "issue_url": "https://github.com/mangoappstudio/ledger/issues/47",
+      "pr_number": null,
+      "pr_url": null,
+      "workspace_path": null,
+      "since": "2026-11-10T11:05:00.000Z",
+      "kind": "grooming_decision",
+      "question": {
+        "text": "Split recurring transactions into two issues (schedule model, then UI), or keep it as one?",
+        "options": [
+          "Split into two issues",
+          "Keep it as one issue"
+        ],
+        "reason": null
+      },
+      "context": "The schedule model is self-contained and testable on its own. The UI depends on it but is larger.",
+      "actions": [
+        "reply"
+      ],
+      "attention_id": null,
+      "required_action": null,
+      "telegram_notified_at": null
     },
     {
       "id": "ready_for_review:atlas-api/77",
@@ -99,7 +154,14 @@
       "pr_number": 82,
       "pr_url": "https://github.com/mangoappstudio/atlas-api/pull/82",
       "workspace_path": null,
-      "since": "2026-11-10T12:58:00.000Z"
+      "since": "2026-11-10T12:58:00.000Z",
+      "kind": "code_review",
+      "question": null,
+      "context": "Adds cursor pagination to `/v2/projects` and keeps the old `page` parameter working for one release. All checks pass and two automated review rounds found nothing left open.",
+      "actions": [],
+      "attention_id": null,
+      "required_action": null,
+      "telegram_notified_at": null
     },
     {
       "id": "merge_blocked:mdedit-web/412",
@@ -114,7 +176,16 @@
       "pr_number": 412,
       "pr_url": "https://github.com/mangoappstudio/mdedit-web/pull/412",
       "workspace_path": null,
-      "since": "2026-11-10T14:05:00.000Z"
+      "since": "2026-11-10T14:05:00.000Z",
+      "kind": "code_review",
+      "question": null,
+      "context": "The PR needs an approving review before it can merge. If something should change, send it back and the agent starts another round.",
+      "actions": [
+        "reply"
+      ],
+      "attention_id": null,
+      "required_action": null,
+      "telegram_notified_at": null
     },
     {
       "id": "waiting_human:symphony/203",
@@ -129,37 +200,14 @@
       "pr_number": 209,
       "pr_url": "https://github.com/mangoappstudio/symphony/pull/209",
       "workspace_path": null,
-      "since": "2026-11-10T11:00:00.000Z"
-    },
-    {
-      "id": "dispatch_deferred:atlas-api",
-      "reason": "dispatch_deferred",
-      "level": "warn",
-      "repo_id": "atlas-api",
-      "task_key": null,
-      "title": "3 issues waiting for a workspace slot",
-      "detail": "Deferred #84, #85, #88: workspace pool limit reached (4 of 4 slots in use).",
-      "issue_number": null,
-      "issue_url": null,
-      "pr_number": null,
-      "pr_url": null,
-      "workspace_path": null,
-      "since": "2026-11-10T14:19:00.000Z"
-    },
-    {
-      "id": "provider_backoff:pantry:codex",
-      "reason": "provider_backoff",
-      "level": "warn",
-      "repo_id": "pantry",
-      "task_key": null,
-      "title": "codex usage limit reached",
-      "detail": "Backing off until 15:40 UTC; 1 issue is waiting.",
-      "issue_number": null,
-      "issue_url": null,
-      "pr_number": null,
-      "pr_url": null,
-      "workspace_path": null,
-      "since": "2026-11-10T14:48:00.000Z"
+      "since": "2026-11-10T11:00:00.000Z",
+      "kind": "handoff",
+      "question": null,
+      "context": null,
+      "actions": [],
+      "attention_id": null,
+      "required_action": null,
+      "telegram_notified_at": null
     },
     {
       "id": "loop_question:docs-site/weekly-link-check",
@@ -174,7 +222,230 @@
       "pr_number": null,
       "pr_url": null,
       "workspace_path": null,
-      "since": "2026-11-10T08:40:00.000Z"
+      "since": "2026-11-10T08:40:00.000Z",
+      "kind": "question",
+      "question": {
+        "text": "14 links point at the retired /v1 API reference. Redirect them to the /v2 pages, or remove them?",
+        "options": [
+          "Redirect them to /v2",
+          "Remove the links"
+        ],
+        "reason": "needs_info"
+      },
+      "context": "All 14 are on one domain. The loop stays paused until it gets an answer, so the weekly check has not run since.\n\nThe list is in `link-report.md` in the loop workspace.",
+      "actions": [
+        "reply"
+      ],
+      "attention_id": null,
+      "required_action": null,
+      "telegram_notified_at": null
+    },
+    {
+      "id": "attention:att_7f2c",
+      "reason": "waiting_human",
+      "level": "bad",
+      "repo_id": "pantry",
+      "task_key": null,
+      "title": "GitHub app token expired for pantry",
+      "detail": "Symphony cannot push branches or comment on pantry until the app is reconnected.",
+      "issue_number": null,
+      "issue_url": null,
+      "pr_number": null,
+      "pr_url": null,
+      "workspace_path": null,
+      "since": "2026-11-10T12:40:00.000Z",
+      "kind": "attention",
+      "question": null,
+      "context": null,
+      "actions": [
+        "resolve",
+        "retry"
+      ],
+      "attention_id": "att_7f2c",
+      "required_action": "Reconnect the Symphony GitHub app for pantry, then retry.",
+      "telegram_notified_at": "2026-11-10T12:40:05.000Z"
+    },
+    {
+      "id": "attention:att_80aa",
+      "reason": "waiting_human",
+      "level": "warn",
+      "repo_id": null,
+      "task_key": null,
+      "title": "Codex plan renews on Dec 12",
+      "detail": "The current plan has 9% of its monthly limit left.",
+      "issue_number": null,
+      "issue_url": null,
+      "pr_number": null,
+      "pr_url": null,
+      "workspace_path": null,
+      "since": "2026-11-10T07:15:00.000Z",
+      "kind": "attention",
+      "question": null,
+      "context": null,
+      "actions": [
+        "resolve"
+      ],
+      "attention_id": "att_80aa",
+      "required_action": "Decide whether to upgrade the Codex plan before it renews on Dec 12.",
+      "telegram_notified_at": null
+    },
+    {
+      "id": "retry_exhausted:mdedit/1144",
+      "reason": "retry_exhausted",
+      "level": "bad",
+      "repo_id": "mdedit",
+      "task_key": "mdedit/1144",
+      "title": "Export to PDF drops embedded images",
+      "detail": "Two attempts failed the same test, so Symphony stopped retrying.",
+      "issue_number": 1144,
+      "issue_url": "https://github.com/mangoappstudio/mdedit/issues/1144",
+      "pr_number": null,
+      "pr_url": null,
+      "workspace_path": "/Users/vivek/.symphony/workspaces/mdedit/_pool_2",
+      "since": "2026-11-10T14:22:00.000Z",
+      "kind": "failed",
+      "question": null,
+      "context": "`src/export/pdf.test.ts` expects 4 embedded images and gets 0. The agent's last note says the image loader runs after the PDF is already serialized.",
+      "actions": [
+        "retry"
+      ],
+      "attention_id": null,
+      "required_action": null,
+      "telegram_notified_at": null
+    },
+    {
+      "id": "loop_failed:mdedit/loop/daily-steward",
+      "reason": "loop_failed",
+      "level": "warn",
+      "repo_id": "mdedit",
+      "task_key": "mdedit/loop/daily-steward",
+      "title": "Loop daily-steward failed",
+      "detail": "The loop exited with code 1 while updating the changelog.",
+      "issue_number": null,
+      "issue_url": null,
+      "pr_number": null,
+      "pr_url": null,
+      "workspace_path": null,
+      "since": "2026-11-10T10:00:00.000Z",
+      "kind": "failed",
+      "question": null,
+      "context": null,
+      "actions": [
+        "retry"
+      ],
+      "attention_id": null,
+      "required_action": null,
+      "telegram_notified_at": null
+    },
+    {
+      "id": "protected_workspace:mdedit/_pool_3",
+      "reason": "protected_workspace",
+      "level": "bad",
+      "repo_id": "mdedit",
+      "task_key": "mdedit/1098",
+      "title": "Workspace _pool_3 is protected",
+      "detail": "Preserving protected linked workspace /Users/vivek/.symphony/workspaces/mdedit/_pool_3: 4 uncommitted files (src/sync/merge.ts, src/sync/merge.test.ts, docs/sync.md, package.json). The terminal sweep will not clean it until you commit, stash or discard.",
+      "issue_number": 1098,
+      "issue_url": "https://github.com/mangoappstudio/mdedit/issues/1098",
+      "pr_number": null,
+      "pr_url": null,
+      "workspace_path": "/Users/vivek/.symphony/workspaces/mdedit/_pool_3",
+      "since": "2026-11-10T11:50:00.000Z",
+      "kind": "system",
+      "question": null,
+      "context": null,
+      "actions": [],
+      "attention_id": null,
+      "required_action": null,
+      "telegram_notified_at": null
+    },
+    {
+      "id": "storage_blocked:ledger",
+      "reason": "storage_blocked",
+      "level": "bad",
+      "repo_id": "ledger",
+      "task_key": null,
+      "title": "Storage below minimum",
+      "detail": "Free space 12.4 GiB is below the 20 GiB minimum; dispatch is paused for ledger until space is freed.",
+      "issue_number": null,
+      "issue_url": null,
+      "pr_number": null,
+      "pr_url": null,
+      "workspace_path": "/Users/vivek/.symphony/workspaces/ledger",
+      "since": "2026-11-10T13:25:00.000Z",
+      "kind": "system",
+      "question": null,
+      "context": null,
+      "actions": [],
+      "attention_id": null,
+      "required_action": null,
+      "telegram_notified_at": null
+    },
+    {
+      "id": "stale_run:atlas-api/79",
+      "reason": "stale_run",
+      "level": "warn",
+      "repo_id": "atlas-api",
+      "task_key": "atlas-api/79",
+      "title": "Rate-limit the export endpoint: no activity for a while",
+      "detail": "No agent output for 12 minutes. The worker process is still alive.",
+      "issue_number": 79,
+      "issue_url": "https://github.com/mangoappstudio/atlas-api/issues/79",
+      "pr_number": null,
+      "pr_url": null,
+      "workspace_path": null,
+      "since": "2026-11-10T14:47:00.000Z",
+      "kind": "system",
+      "question": null,
+      "context": null,
+      "actions": [],
+      "attention_id": null,
+      "required_action": null,
+      "telegram_notified_at": null
+    },
+    {
+      "id": "dispatch_deferred:atlas-api",
+      "reason": "dispatch_deferred",
+      "level": "warn",
+      "repo_id": "atlas-api",
+      "task_key": null,
+      "title": "3 issues waiting for a workspace slot",
+      "detail": "Deferred #84, #85, #88: workspace pool limit reached (4 of 4 slots in use).",
+      "issue_number": null,
+      "issue_url": null,
+      "pr_number": null,
+      "pr_url": null,
+      "workspace_path": null,
+      "since": "2026-11-10T14:19:00.000Z",
+      "kind": "system",
+      "question": null,
+      "context": null,
+      "actions": [],
+      "attention_id": null,
+      "required_action": null,
+      "telegram_notified_at": null
+    },
+    {
+      "id": "provider_backoff:pantry:codex",
+      "reason": "provider_backoff",
+      "level": "warn",
+      "repo_id": "pantry",
+      "task_key": null,
+      "title": "codex usage limit reached",
+      "detail": "Backing off until 15:40 UTC; 1 issue is waiting.",
+      "issue_number": null,
+      "issue_url": null,
+      "pr_number": null,
+      "pr_url": null,
+      "workspace_path": null,
+      "since": "2026-11-10T14:48:00.000Z",
+      "kind": "system",
+      "question": null,
+      "context": null,
+      "actions": [],
+      "attention_id": null,
+      "required_action": null,
+      "telegram_notified_at": null
     }
   ],
   "running": [
@@ -1731,5 +2002,12 @@
         "manifest": "/Users/vivek/.symphony/workspaces/mdedit/_loops/daily-steward/.symphony/runs/20261110T100000-1-019a7a01/manifest.json"
       }
     }
-  ]
+  ],
+  "today": {
+    "since": "2026-11-10T00:00:00.000Z",
+    "merged": 5,
+    "completed": 7,
+    "failed": 1,
+    "paused": 3
+  }
 }

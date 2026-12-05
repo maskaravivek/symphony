@@ -571,13 +571,14 @@ async function main(): Promise<void> {
 
   program
     .command('dashboard')
-    .description('Serve a readonly local Kanban dashboard from Symphony run state')
+    .description('Serve the local Symphony dashboard: run state, plus answering questions, approving plans and retrying tasks')
     .option('-c, --config <path>', 'Path to symphony.config.yml')
     .option('-w, --workflow <path>', 'Path to WORKFLOW.md', 'WORKFLOW.md')
     .option('--host <host>', 'Host to bind', '127.0.0.1')
     .option('--port <port>', 'Port to bind; the next free port is used if occupied', '3766')
     .option('--refresh-ms <ms>', 'Refresh interval advertised by the legacy board API in milliseconds', String(DEFAULT_DASHBOARD_REFRESH_MS))
-    .action(async (options: { config?: string; workflow: string; host: string; port: string; refreshMs: string }) => {
+    .option('--allowed-origin <origin...>', 'Browser origin allowed to post dashboard actions when a proxy rewrites Host (for example https://dash.example.com)')
+    .action(async (options: { config?: string; workflow: string; host: string; port: string; refreshMs: string; allowedOrigin?: string[] }) => {
       const port = parseNonNegativeInteger(options.port, '--port');
       const refreshMs = parsePositiveInteger(options.refreshMs, '--refresh-ms');
       const started = await startDashboardServer({
@@ -586,6 +587,7 @@ async function main(): Promise<void> {
         host: options.host,
         port,
         refreshMs,
+        allowedOrigins: options.allowedOrigin,
       });
       // eslint-disable-next-line no-console
       console.log(`Symphony dashboard: ${started.url}`);
