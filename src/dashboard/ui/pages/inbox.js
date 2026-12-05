@@ -107,7 +107,7 @@ export function createInboxPage(ctx) {
   async function runAction(entry, button) {
     // Running tasks have no attention item; a note to them only needs the task key.
     const item = entry.item ?? { id: entry.id, task_key: entry.task.task_key, since: null };
-    const base = { action: button.action, itemId: item.id, since: item.since };
+    const base = { action: button.action, itemId: item.id, since: item.since, text: button.text || undefined };
     if (button.text && button.text.length > MAX_TEXT) {
       results.set(entry.id, { ...base, status: 'error', error: new Error(`The text is ${button.text.length} characters; the limit is ${MAX_TEXT}.`) });
       render();
@@ -136,6 +136,12 @@ export function createInboxPage(ctx) {
       results.set(entry.id, { ...base, status: 'error', error });
     }
     render();
+    // Put the confirmation where the form was in view, so the outcome is never off-screen.
+    if (results.get(entry.id)?.status === 'done' && selection === entry.id) {
+      const el = document.getElementById('sent-confirm');
+      el?.scrollIntoView({ block: 'nearest' });
+      el?.focus({ preventScroll: true });
+    }
   }
 
   /** Result that belongs to this attention item (not to an older question on the same task). */

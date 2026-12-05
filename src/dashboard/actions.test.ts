@@ -7,6 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { attentionDirFor, raiseAttention, readAttention } from '../attention/attention.js';
+import { handledItemsFileFor, readHandledItems } from '../status/dashboard/handledItems.js';
 import type { ActionResult, ChangeEvent } from '../status/dashboardTypes.js';
 import type { RunState } from '../status/runState.js';
 import type { BridgeTask } from '../telegram/bridge.js';
@@ -593,6 +594,23 @@ test('a triage reminder can queue or close its issue, which also dismisses the r
     // An item that is not about an issue has nothing to queue or close.
     const plain = await raiseAttention(dir, { kind: 'connection', summary: 'PostHog is not connected', action: 'Connect it', source: { type: 'system' } });
     assert.equal((await post(h.port, '/api/actions/attention', { id: plain.id, action: 'close_issue' })).status, 409);
+  } finally {
+    await h.close();
+  }
+});
+
+test('acting on a task records it as handled, unless it could not be requeued', async () => {
+  const h = await harness([task('default#42'), task('default#43'), task('default#44')]);
+  const file = handledItemsFileFor(h.workflowPath);
+  try {
+    await post(h.port, '/api/actions/task', { task_key: 'default/42', action: 'reply', text: 'sqlite' });
+    await post(h.port, '/api/actions/task', { task_key: 'default/43', action: 'close_issue' });
+    h.backend.resumeResult = false;
+    await post(h.port, '/api/actions/task', { task_key: 'default/44', action: 'reply', text: 'sqlite' });
+    const handled = await readHandledItems(file);
+    assert.deepEqual(Object.keys(handled).sort(), ['default/42', 'default/43']);
+    // A closed issue stays hidden far longer than a requeue, which the next poll confirms.
+    assert.ok(Date.parse(handled['default/43']!.until) - Date.parse(handled['default/42']!.until) > 20 * 60 * 60_000);
   } finally {
     await h.close();
   }

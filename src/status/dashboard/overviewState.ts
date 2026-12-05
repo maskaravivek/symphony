@@ -15,6 +15,7 @@ import type {
 import { readOrchestratorHeartbeat } from '../heartbeat.js';
 import { loadAllLocal, type ReadModelOptions } from './context.js';
 import { numberField } from './episodeReader.js';
+import { handledItemsFileFor, readHandledItems, withoutHandled } from './handledItems.js';
 import { enrichAttention, loadStoreAttention, todayStats } from './inbox.js';
 import { artifactPathsFor, isRetryExhausted, isRunningStatus, levelRank, type RepoLocalState } from './localState.js';
 import type { DashboardSources } from './sources.js';
@@ -502,8 +503,10 @@ export async function loadOverviewState(sources: DashboardSources, options: Read
   }
   for (const local of locals) items.push(...taskAttention(local), ...repoAttention(local, now));
   items.push(...storeItems);
-  const attention = sortAttention(items);
-  await enrichAttention(attention, locals, access);
+  const sorted = sortAttention(items);
+  await enrichAttention(sorted, locals, access);
+  // Items the user just answered or closed leave the inbox at once instead of at the next poll.
+  const attention = withoutHandled(sorted, await readHandledItems(handledItemsFileFor(sources.source.path), now));
 
   const repos = locals
     .map((local) => local.summary)

@@ -25,6 +25,16 @@ function banner(result) {
   return h('div.banner', { role: 'status', key: 'banner' }, h('span.banner-mark', { 'aria-hidden': 'true' }, '✓'), h('span', result.message));
 }
 
+/** Takes the place of the form once an action went through: what happened and what was sent. */
+function sentBlock(result) {
+  return h(
+    'div.sent',
+    { key: 'sent', id: 'sent-confirm', role: 'status', tabindex: '-1' },
+    h('div.sent-head', h('span.banner-mark', { 'aria-hidden': 'true' }, '✓'), h('span', result.message)),
+    result.text ? h('div.sent-body', h('p.sent-label', 'You sent'), h('p.sent-text', result.text)) : null,
+  );
+}
+
 function factsGrid(rows) {
   const list = rows.filter(([, v]) => v != null && v !== false && v !== '');
   if (!list.length) return null;
@@ -49,7 +59,9 @@ export function attentionDetail({ entry, draft, result, evidence, onPick, onNote
   const reviewLink = kind === 'code_review' && url ? h('a.btn.primary', { href: url, target: '_blank', rel: 'noopener noreferrer' }, 'Review on GitHub', h('span', { 'aria-hidden': 'true' }, ' ↗'), h('span.sr-only', ' (opens in a new tab)')) : null;
 
   const primary = () => buttons.find((b) => !b.disabled);
-  const form = actions.length
+  const form = done
+    ? sentBlock(result)
+    : actions.length
     ? h(
         'form.answer',
         {
@@ -148,7 +160,6 @@ export function attentionDetail({ entry, draft, result, evidence, onPick, onNote
       h('span.item-gh-wrap', ghLink(url)),
     ),
     h('h1.item-title', { id: 'detail-title', tabindex: '-1' }, entry.title),
-    done ? banner(result) : null,
     h(
       'section.ask',
       { 'aria-labelledby': 'ask-lead' },
@@ -285,9 +296,10 @@ export function taskDetail({ entry, taskKey, evidence, result, generatedAt, draf
     { key: `item:task:${t.task_key}`, class: noteForm ? 'has-bar' : null },
     h('div.item-meta', tagEl, h('span', ref), since ? h('span', '· ', since) : null, h('span.item-gh-wrap', ghLink(url))),
     h('h1.item-title', { id: 'detail-title', tabindex: '-1' }, t.title ?? t.loop_id ?? t.task_key),
-    result?.status === 'done' ? banner(result) : null,
+    result?.status === 'done' && !noteForm ? banner(result) : null,
     h('section.ask', h('p.lead', lead), h('p.headline', { class: headlineMono ? 'mono' : null }, headline), context),
     factsGrid(facts),
+    result?.status === 'done' && noteForm ? sentBlock(result) : null,
     noteForm,
     evidence ? evidence.render({ timelineOpen: true, outputOpen: type === 'running' }) : null,
   );

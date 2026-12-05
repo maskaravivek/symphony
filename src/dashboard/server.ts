@@ -7,6 +7,7 @@ import { loadBoardState, type LoadBoardStateOptions } from '../status/boardState
 import { DashboardNotFoundError, type ReadModelOptions } from '../status/dashboard/context.js';
 import { DashboardGithubCache } from '../status/dashboard/githubCache.js';
 import { loadEventsPage, loadHistoryState } from '../status/dashboard/historyState.js';
+import { handledItemsFileFor } from '../status/dashboard/handledItems.js';
 import { loadOverviewState } from '../status/dashboard/overviewState.js';
 import { loadRepoState } from '../status/dashboard/repoState.js';
 import { resolveDashboardSources, type DashboardSources } from '../status/dashboard/sources.js';
@@ -294,6 +295,7 @@ export function createDashboardRequestHandler(options: Omit<DashboardServerOptio
   const actions = createDashboardActions({
     backend: actionBackend,
     attentionDir: attentionDirFor(path.resolve(options.config ?? options.workflow ?? 'WORKFLOW.md')),
+    handledFile: handledItemsFileFor(path.resolve(options.config ?? options.workflow ?? 'WORKFLOW.md')),
     pendingFile: options.pendingRepliesFile
       ?? path.join(path.dirname(path.resolve(options.config ?? options.workflow ?? 'WORKFLOW.md')), '.symphony', 'dashboard-pending.json'),
     onChange: (repoId) => stream.emit({ at: new Date().toISOString(), scope: 'local', repo_id: repoId }),

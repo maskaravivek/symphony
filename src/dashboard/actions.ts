@@ -6,6 +6,7 @@ import { readAttention, resolveAttention } from '../attention/attention.js';
 import type { ActionResult, AttentionActionRequest, TaskActionRequest } from '../status/dashboardTypes.js';
 import type { BridgeBackend, BridgeTask } from '../telegram/bridge.js';
 import { requiredAction } from '../telegram/notifications.js';
+import { HANDLED_CLOSED_MS, HANDLED_REQUEUE_MS, markHandled } from '../status/dashboard/handledItems.js';
 
 /**
  * Write actions behind `POST /api/actions/*`. They reuse the Telegram bridge's backend
@@ -36,6 +37,8 @@ export interface DashboardActionsOptions {
    * Without it a reply to a running task is refused.
    */
   pendingFile?: string;
+  /** Records tasks the user acted on, so the overview stops listing them at once (see `handledItems.ts`). */
+  handledFile?: string;
 }
 
 export interface DashboardActions {
@@ -194,6 +197,11 @@ export function createDashboardActions(options: DashboardActionsOptions): Dashbo
     }
   }
 
+  /** Best effort: failing to record it only means the item lingers until the next poll. */
+  async function handled(taskKey: string, ttlMs: number): Promise<void> {
+    if (options.handledFile) await markHandled(options.handledFile, taskKey, ttlMs).catch(() => {});
+  }
+
   async function findTask(backend: DashboardActionBackend, bridgeKey: string): Promise<BridgeTask | undefined> {
     return (await backend.tasks()).find((entry) => entry.key === bridgeKey);
   }
@@ -256,6 +264,7 @@ export function createDashboardActions(options: DashboardActionsOptions): Dashbo
         if (!(await backend.closeIssue(parsed.repoId, number))) {
           throw new DashboardActionError(409, `${label(task)} is not an open issue any more. Refresh to see its current state.`);
         }
+        await handled(request.task_key, HANDLED_CLOSED_MS);
         options.onChange?.(parsed.repoId);
         return { ok: true, resumed: false, message: `${label(task)} is closed on GitHub. Nothing was requeued.` };
       }
@@ -298,6 +307,8 @@ export function createDashboardActions(options: DashboardActionsOptions): Dashbo
         posted = true;
       }
       const resumed = await backend.resume(task, { handoff, approvePlan });
+      // Not requeued means it still needs the user, so it stays in the inbox.
+      if (resumed) await handled(request.task_key, HANDLED_REQUEUE_MS);
       options.onChange?.(parsed.repoId);
       return { ok: true, resumed, message: taskMessage(task, request.action, posted, resumed) };
     });
@@ -345,6 +356,8 @@ export function createDashboardActions(options: DashboardActionsOptions): Dashbo
       if (!task) throw new DashboardActionError(404, 'The run behind this item could not be found any more.');
       if (await backend.resume(task)) {
         await resolveAttention(options.attentionDir, item.id, 'rerun requested by the user on the dashboard');
+        const dashboardKey = taskKey.replace(/#loop:/, '/loop/').replace(/#(\d+)$/, '/$1');
+        await handled(dashboardKey, HANDLED_REQUEUE_MS);
         options.onChange?.(repoOfBridgeKey(taskKey));
         return { ok: true, resumed: true, message: `${label(task)} is queued to run again; this item is closed.` };
       }

@@ -120,6 +120,8 @@ export interface MessageExcerpt {
 /** Removes every SYMPHONY_PAUSE … END_SYMPHONY_PAUSE block (an unterminated one runs to the end). */
 export function stripPauseBlock(text: string): string {
   let out = text.replace(/^[ \t]*SYMPHONY_PAUSE[ \t]*$[\s\S]*?(?:^[ \t]*END_SYMPHONY_PAUSE[ \t]*$|(?![\s\S]))/gm, '');
+  // Attention blocks are machine-readable too and already show as their own inbox items.
+  out = out.replace(/^[ \t]*SYMPHONY_ATTENTION[ \t]*$[\s\S]*?(?:^[ \t]*END_SYMPHONY_ATTENTION[ \t]*$|(?![\s\S]))/gm, '');
   // A block the agent fenced leaves an empty fence behind.
   out = out.replace(/```[\w-]*[ \t]*\n\s*```[ \t]*/g, '');
   return out.replace(/\n{3,}/g, '\n\n').trim();

@@ -277,3 +277,8 @@ test('a triage reminder from the store offers queue, close and dismiss with dash
   assert.doesNotMatch(item.required_action ?? '', /Reply/);
   assert.match(item.required_action ?? '', /queue it for an agent, close it, or dismiss/);
 });
+
+test('attention blocks are stripped from the context like pause blocks', () => {
+  const text = 'I could not fix this.\n\nSYMPHONY_ATTENTION\nkind: connection\nsummary: token expired\nEND_SYMPHONY_ATTENTION\n\nSYMPHONY_PAUSE\nquestion: Reply when done?\nEND_SYMPHONY_PAUSE\n';
+  assert.equal(stripPauseBlock(text), 'I could not fix this.');
+});
