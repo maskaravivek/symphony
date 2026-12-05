@@ -48,26 +48,33 @@ async function publishedTagRefs(workspace: string): Promise<string[] | null> {
 
 /** All local branches must be represented in remote-tracking refs. Never fetch or reset here. */
 export async function disposableCheckout(workspace: string, config?: Pick<WorkspaceConfig, 'root' | 'generated_outputs'>): Promise<boolean> {
+  return (await protectedWorkReason(workspace, config)) === null;
+}
+
+/** What makes a checkout unsafe to delete, in words for the operator; null when it is disposable. */
+export async function protectedWorkReason(workspace: string, config?: Pick<WorkspaceConfig, 'root' | 'generated_outputs'>): Promise<string | null> {
   try {
-    if (!(await safeStoragePath(workspace))) return false;
+    if (!(await safeStoragePath(workspace))) return 'unsafe storage path';
     const gitDir = await fs.lstat(path.join(workspace, '.git'));
     const linked = Boolean(config && await ownsLinkedWorktree(config.root, workspace));
-    if ((!gitDir.isDirectory() && !linked) || gitDir.isSymbolicLink()) return false;
+    if ((!gitDir.isDirectory() && !linked) || gitDir.isSymbolicLink()) return 'not a checkout Symphony owns';
     const dirty = (await exec('git', ['status', '--porcelain=v1', '-z', '--untracked-files=all'], { cwd: workspace, timeout: 15_000 })).stdout;
     if (dirty) {
-      if (!linked) return false;
+      const entries = dirty.split('\0').filter(Boolean);
+      const uncommitted = (entry: string) => `uncommitted change in ${entry.slice(3)}${entries.length > 1 ? ` (${entries.length} changed files in all)` : ''}`;
+      if (!linked) return uncommitted(entries[0]!);
       const caches = new Set(unstagedCacheChanges(dirty));
-      for (const entry of dirty.split('\0').filter(Boolean)) {
+      for (const entry of entries) {
         if ((entry.startsWith(' M ') || entry.startsWith(' D ')) && caches.has(entry.slice(3))) continue;
         if (entry === ' M .symphony/verification.json' && await archivedTerminalEvidence(workspace)) continue;
-        return false;
+        return uncommitted(entry);
       }
     }
-    if (await git(workspace, 'stash', 'list')) return false;
+    if (await git(workspace, 'stash', 'list')) return 'stashed changes';
     for (const marker of ['MERGE_HEAD', 'REBASE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply']) {
-      if (await exists(path.resolve(workspace, await git(workspace, 'rev-parse', '--git-path', marker)))) return false;
+      if (await exists(path.resolve(workspace, await git(workspace, 'rev-parse', '--git-path', marker)))) return 'a merge, rebase, cherry-pick or revert is in progress';
     }
-    if (await hasUnpublishedCommits(workspace, linked)) return false;
+    if (await hasUnpublishedCommits(workspace, linked)) return 'commits that are not pushed';
     // Only known generated ignored directories may disappear with the checkout.
     const { stdout: ignored } = await exec('git', ['ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '-z'], { cwd: workspace, timeout: 15_000 });
     for (const name of ignored.split('\0').filter(Boolean)) {
@@ -79,15 +86,13 @@ export async function disposableCheckout(workspace: string, config?: Pick<Worksp
         const contents = await fs.readFile(path.join(workspace, name), 'utf8');
         if (contents.split('\n').every(line => !line.trim() || line.startsWith('#') || /^sdk\.dir=/.test(line))) continue;
       }
-      return false;
+      return `ignored path ${name} is not a known generated output (list it under workspace.generated_outputs if it is safe to delete)`;
     }
-    return true;
+    return null;
   } catch {
-    return false;
+    return 'the checkout could not be inspected';
   }
 }
-
-
 
 /** Only the exact runtime evidence already captured for this terminal session may be released. */
 async function archivedTerminalEvidence(workspace: string): Promise<boolean> {

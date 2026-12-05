@@ -1,7 +1,7 @@
 import { unstagedCacheChanges } from '../storage/generatedArtifacts.js';
 import { hasLivePreparation } from './preparation.js';
 import { ensureLinkedWorktree, ownsLinkedWorktree, releaseIdleTaskBranch, removeLinkedWorktree } from './linkedWorktrees.js';
-import { disposableCheckout } from '../storage/checkoutSafety.js';
+import { disposableCheckout, protectedWorkReason } from '../storage/checkoutSafety.js';
 import { safeStoragePath } from '../storage/paths.js';
 import { DispatchDeferredError, storagePolicy } from '../storage/policy.js';
 import { execFile } from 'node:child_process';
@@ -234,7 +234,8 @@ export class WorkspaceManager {
     const linked = await ownsLinkedWorktree(this.config.root, workspacePath);
     const pooled = options.retainCheckout || /^_pool_[1-9][0-9]*$/.test(path.basename(workspacePath))
       || (linked && (await readRunState(workspacePath))?.workspace_strategy === 'pooled_isolated');
-    if (linked && !(await disposableCheckout(workspacePath, this.config))) throw new DispatchDeferredError('Preserving protected linked workspace');
+    const protectedBy = linked ? await protectedWorkReason(workspacePath, this.config) : null;
+    if (protectedBy) throw new DispatchDeferredError(`Preserving protected linked workspace: ${protectedBy}`);
     const stamp = linked && pooled ? await fs.readFile(path.join(workspacePath, '.symphony', 'dependencies.json')).catch(() => null) : null;
     const trackedArtifacts = linked
       ? (await execFileAsync('git', ['ls-files', '-z', '--', '.symphony'], { cwd: workspacePath })).stdout
