@@ -4,7 +4,16 @@ Start with the [README](../README.md) to set up a repository. See the [Telegram 
 
 ## Dashboard
 
-`yarn cli dashboard --config symphony.config.yml` serves the read-only dashboard on `127.0.0.1` as a standalone process. `yarn dev` starts both the dashboard and the orchestrator. For macOS background operation, adapt [`ops/com.mangoappstudio.symphony-dashboard.plist.example`](../ops/com.mangoappstudio.symphony-dashboard.plist.example) the same way as the orchestrator service and load it with `launchctl bootstrap gui/$(id -u) /absolute/path/to/the.plist`; it keeps the dashboard on port 3766 across reboots. To reach the dashboard from other devices, [`ops/com.mangoappstudio.symphony-tunnel.plist.example`](../ops/com.mangoappstudio.symphony-tunnel.plist.example) runs a Cloudflare quick tunnel (`brew install cloudflared`) in front of it; `ops/symphony-tunnel-url.sh` prints the current `trycloudflare.com` URL, which changes on every restart. The tunnel has no authentication, so anyone holding the URL can read agent prompts and logs; prefer an SSH tunnel or Tailscale when that matters. The dashboard reads local state:
+`yarn cli dashboard --config symphony.config.yml` serves the read-only dashboard on `127.0.0.1` as a standalone process. `yarn dev` starts both the dashboard and the orchestrator. For macOS background operation, adapt [`ops/com.mangoappstudio.symphony-dashboard.plist.example`](../ops/com.mangoappstudio.symphony-dashboard.plist.example) the same way as the orchestrator service and load it with `launchctl bootstrap gui/$(id -u) /absolute/path/to/the.plist`; it keeps the dashboard on port 3766 across reboots. To reach the dashboard from other devices, [`ops/com.mangoappstudio.symphony-tunnel.plist.example`](../ops/com.mangoappstudio.symphony-tunnel.plist.example) runs a Cloudflare quick tunnel (`brew install cloudflared`) in front of it; `ops/symphony-tunnel-url.sh` prints the current `trycloudflare.com` URL, which changes on every restart. The quick tunnel has no authentication, so anyone holding the URL can read agent prompts and logs.
+
+For a permanent, private address, use a named tunnel behind Cloudflare Access (free on the Zero Trust Free plan):
+
+1. `cloudflared tunnel login`, then `cloudflared tunnel create symphony-dashboard` and `cloudflared tunnel route dns symphony-dashboard dash.example.com`.
+2. In Cloudflare One, add a self-hosted Access application for that hostname with an Allow policy for your email, and copy its AUD tag.
+3. Write `~/.cloudflared/symphony-dashboard.yml` with an ingress rule for the hostname to `http://127.0.0.1:3766`, `originRequest.httpHostHeader: localhost` (the dashboard only answers local Host headers), and `originRequest.access` (`required: true`, your `teamName`, the `audTag`) so cloudflared itself rejects requests without an Access token.
+4. Point the tunnel service at `cloudflared tunnel --config ~/.cloudflared/symphony-dashboard.yml run symphony-dashboard`.
+
+The dashboard reads local state:
 
 - each slot's `.symphony/run.json` and `.symphony/runs/*/` session artifacts, preparation leases in `.symphony/preparations/`, and loop state under `_loops/`;
 - `.symphony/epics.json`, `.symphony/episodes.sqlite` (opened read-only, bounded queries), `.symphony/storage-status.json`, and `.symphony/storage-maintenance.json` in each workspace root;
