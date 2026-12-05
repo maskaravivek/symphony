@@ -5,6 +5,9 @@ import type { GithubTrackerConfig } from '../workflow/types.js';
 import { SymphonyRuntimeError } from '../utils/errors.js';
 import { log } from '../utils/log.js';
 
+/** Repo-wide event pages scanned for ready-for-agent label times before falling back to per-issue events. */
+const REPO_EVENT_SCAN_MAX_PAGES = 3;
+
 type GithubLabel = { name?: string } | string;
 type GithubUser = { login?: string };
 type GithubMilestone = { title?: string };
@@ -882,7 +885,12 @@ export class GithubIssueTrackerClient implements IssueTrackerClient {
     const url = new URL(`/repos/${this.tracker.owner}/${this.tracker.repo}/issues/events`, this.tracker.api_base_url);
     url.searchParams.set('per_page', '100');
 
+    // The repo-wide feed is newest first, so recently labeled candidates resolve in the first
+    // page or two. An issue labeled long ago would need dozens of pages (50+ on busy repos), so
+    // after a few pages the rest are looked up one issue at a time.
+    let pages = 0;
     await this.forEachPage<GithubIssueEventPayload>(url.toString(), async (page) => {
+      pages += 1;
       for (const event of page) {
         const labelName = event.label ? normalizeLabelName(event.label) : null;
         if (labelName !== 'ready-for-agent') continue;
@@ -901,8 +909,16 @@ export class GithubIssueTrackerClient implements IssueTrackerClient {
         unresolved.delete(issueNumber);
       }
 
-      return unresolved.size > 0;
+      return unresolved.size > 0 && pages < REPO_EVENT_SCAN_MAX_PAGES;
     });
+
+    for (const [issueNumber, issue] of [...unresolved]) {
+      const labeledAt = await this.readyForAgentLabeledAtFromIssueEvents(issueNumber);
+      if (labeledAt === undefined) continue;
+      issue.ready_for_agent_labeled_at = labeledAt;
+      this.readyForAgentLabeledAtCache.set(issue.id, { updated_at: issue.updated_at, ready_for_agent_labeled_at: labeledAt });
+      unresolved.delete(issueNumber);
+    }
 
     for (const issue of unresolved.values()) {
       this.readyForAgentLabeledAtCache.set(issue.id, {
@@ -917,6 +933,22 @@ export class GithubIssueTrackerClient implements IssueTrackerClient {
         });
       }
     }
+  }
+
+  /** Latest ready-for-agent label state from one issue's events (oldest first); undefined when it was never labeled. */
+  private async readyForAgentLabeledAtFromIssueEvents(issueNumber: number): Promise<string | null | undefined> {
+    const url = new URL(`/repos/${this.tracker.owner}/${this.tracker.repo}/issues/${issueNumber}/events`, this.tracker.api_base_url);
+    url.searchParams.set('per_page', '100');
+    let latest: string | null | undefined;
+    await this.forEachPage<GithubIssueEventPayload>(url.toString(), (page) => {
+      for (const event of page) {
+        if (!event.label || normalizeLabelName(event.label) !== 'ready-for-agent') continue;
+        if (event.event === 'labeled') latest = event.created_at ?? null;
+        else if (event.event === 'unlabeled') latest = null;
+      }
+      return true;
+    });
+    return latest;
   }
 
   private compareByPriorityThenCreatedAt(a: Issue, b: Issue): number {

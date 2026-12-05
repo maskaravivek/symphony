@@ -692,6 +692,9 @@ test('falls back to deterministic ordering when a ready-for-agent timestamp cann
     if (url === 'https://api.github.test/repos/mangoappstudio/mdedit/issues/events?per_page=100') {
       return jsonResponse([{ event: 'labeled', created_at: '2026-07-05T12:06:00Z', label: { name: 'ready-for-agent' }, issue: { number: 21 } }]);
     }
+    if (url === 'https://api.github.test/repos/mangoappstudio/mdedit/issues/20/events?per_page=100') {
+      return jsonResponse([{ event: 'renamed', created_at: '2026-07-05T12:07:00Z' }]);
+    }
     throw new Error(`Unexpected URL: ${url}`);
   };
 
@@ -818,6 +821,44 @@ test('scans repo issue events across pages until all unresolved candidates are r
       'https://api.github.test/repos/mangoappstudio/mdedit/issues/events?per_page=100',
       'https://api.github.test/repos/mangoappstudio/mdedit/issues/events?per_page=100&page=2',
     ]);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('stops the repo event scan after a few pages and reads an old label from the issue events', async () => {
+  const originalFetch = globalThis.fetch;
+  const calls: string[] = [];
+  const repoEvents = 'https://api.github.test/repos/mangoappstudio/mdedit/issues/events?per_page=100';
+  globalThis.fetch = async (input) => {
+    const url = String(input);
+    calls.push(url);
+    if (url === 'https://api.github.test/repos/mangoappstudio/mdedit/issues?state=open&labels=ready-for-agent&per_page=50') {
+      return jsonResponse([issuePayload(50, '2026-01-01T00:00:00Z', ['ready-for-agent'], { updated_at: '2026-07-05T12:00:00Z' })]);
+    }
+    const page = url === repoEvents ? 1 : Number(new URL(url).searchParams.get('page'));
+    if (url.startsWith(repoEvents) && page) {
+      // Busy repo: every page is unrelated activity and there is always a next page.
+      return jsonResponse([{ event: 'labeled', created_at: '2026-07-05T11:00:00Z', label: { name: 'bug' }, issue: { number: 99 } }], {
+        headers: { link: `<${repoEvents}&page=${page + 1}>; rel="next"` },
+      });
+    }
+    if (url === 'https://api.github.test/repos/mangoappstudio/mdedit/issues/50/events?per_page=100') {
+      return jsonResponse([
+        { event: 'labeled', created_at: '2026-01-02T00:00:00Z', label: { name: 'ready-for-agent' } },
+        { event: 'unlabeled', created_at: '2026-01-03T00:00:00Z', label: { name: 'ready-for-agent' } },
+        { event: 'labeled', created_at: '2026-01-04T00:00:00Z', label: { name: 'ready-for-agent' } },
+      ]);
+    }
+    throw new Error(`Unexpected URL: ${url}`);
+  };
+
+  try {
+    const client = new GithubIssueTrackerClient({ ...trackerConfig(), candidate_order: 'ready_for_agent_labeled_at' });
+    const [issue] = await client.fetchCandidateIssues();
+    assert.equal(issue?.ready_for_agent_labeled_at, '2026-01-04T00:00:00Z');
+    assert.equal(calls.filter((url) => url.startsWith(repoEvents)).length, 3);
+    assert.equal(calls.at(-1), 'https://api.github.test/repos/mangoappstudio/mdedit/issues/50/events?per_page=100');
   } finally {
     globalThis.fetch = originalFetch;
   }

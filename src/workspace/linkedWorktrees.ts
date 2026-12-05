@@ -9,6 +9,7 @@ import { DispatchDeferredError } from '../storage/policy.js';
 import { disposableCheckout } from '../storage/checkoutSafety.js';
 import { readRunState } from '../status/runState.js';
 import { hasLivePreparation } from './preparation.js';
+import { log } from '../utils/log.js';
 
 const exec = promisify(execFile);
 const git = async (cwd: string, args: string[], signal?: AbortSignal) => (await exec('git', args, { cwd, signal, timeout: 120_000, maxBuffer: 8 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } })).stdout.trim();
@@ -32,6 +33,26 @@ export async function ownsLinkedWorktree(root: string, workspace: string): Promi
   } catch { return false; }
 }
 
+/**
+ * The mirror is a dissociated bare clone, so it never depends on the source path after creation.
+ * A checkout that was moved (its old path is no longer a Git checkout) and still has the mirror's
+ * origin is the same source: record the new path instead of refusing every dispatch.
+ */
+async function sameOrMovedSource(mirror: string, manifest: string, record: { source?: unknown }, source: string): Promise<boolean> {
+  if (record.source === source) return true;
+  if (typeof record.source !== 'string') return false;
+  const oldStillCheckout = await git(record.source, ['rev-parse', '--show-toplevel']).then(top => top === record.source, () => false);
+  if (oldStillCheckout) return false;
+  const [mirrorOrigin, sourceOrigin] = await Promise.all([
+    git(mirror, ['remote', 'get-url', 'origin']).catch(() => null),
+    git(source, ['remote', 'get-url', 'origin']).catch(() => null),
+  ]);
+  if (!mirrorOrigin || mirrorOrigin !== sourceOrigin) return false;
+  await fs.writeFile(manifest, JSON.stringify({ ...record, source }), { mode: 0o600 });
+  log('info', 'shared_repository_source_moved', { event: 'shared_repository_source_moved', previous_source: record.source, source });
+  return true;
+}
+
 /** Serializes mirror creation/fetch/worktree registration within the workflow lease. */
 export async function ensureLinkedWorktree(config: WorkspaceConfig, workspace: string, signal?: AbortSignal, preserveWork = false): Promise<void> {
   if (!config.checkout) return;
@@ -51,8 +72,9 @@ async function prepare(config: WorkspaceConfig, workspace: string, signal?: Abor
   const gitEntry = await fs.lstat(path.join(workspace, '.git')).catch(() => null);
   if (gitEntry?.isFile()) {
     if (!(await ownsLinkedWorktree(config.root, workspace))) throw new DispatchDeferredError('Preserving an unowned linked worktree');
-    const record = JSON.parse(await fs.readFile(path.join(root, '.symphony', 'repository.json'), 'utf8'));
-    if (record.source !== source) throw new DispatchDeferredError('Shared repository belongs to a different source checkout');
+    const manifest = path.join(root, '.symphony', 'repository.json');
+    const record = JSON.parse(await fs.readFile(manifest, 'utf8'));
+    if (!(await sameOrMovedSource(mirrorFor(root), manifest, record, source))) throw new DispatchDeferredError('Shared repository belongs to a different source checkout');
     if (!preserveWork && !(await disposableCheckout(workspace, config))) throw new DispatchDeferredError('Linked workspace contains protected work');
     return; // before_run fetches the task base; never reset a resumed workspace here.
   }
@@ -104,7 +126,7 @@ async function prepare(config: WorkspaceConfig, workspace: string, signal?: Abor
   if (existing) {
     if (!existing.isDirectory() || existing.isSymbolicLink() || !(await safeStoragePath(mirror))) throw new Error('Unsafe shared repository');
     const record = JSON.parse(await fs.readFile(manifest, 'utf8'));
-    if (record.source !== source) throw new Error('Shared repository belongs to a different source checkout');
+    if (!(await sameOrMovedSource(mirror, manifest, record, source))) throw new Error('Shared repository belongs to a different source checkout');
   } else {
     if (await git(source, ['rev-parse', '--show-toplevel']) !== source) throw new Error('Invalid source checkout');
     const remote = await git(source, ['remote', 'get-url', 'origin']);

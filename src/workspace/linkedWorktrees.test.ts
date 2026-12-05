@@ -315,3 +315,23 @@ test('adopted durable PR workspaces stay warm and paused feedback resumes local 
   assert.equal((await manager.ensureWorkspace(issue, {strategy:'pooled_isolated',preferredBranch:'symphony-17-change',originatingIssueNumber:17})).workspace_path, original);
   assert.equal(await fs.readFile(path.join(original, 'source.txt'), 'utf8'), 'partial review fix');
 });
+
+test('a moved source checkout with the same origin keeps its shared repository; a different checkout is refused', async t => {
+  const { root, source, config, slot } = await fixture(t);
+  await ensureLinkedWorktree(config, slot);
+  const manifest = path.join(config.root, '.symphony', 'repository.json');
+  const moved = path.join(root, 'moved-source');
+  await fs.rename(source, moved);
+  const movedConfig: WorkspaceConfig = { ...config, checkout: { ...config.checkout!, source: moved } };
+  // Resuming an existing slot and creating a new one both accept the moved checkout.
+  await ensureLinkedWorktree(movedConfig, slot, undefined, true);
+  await ensureLinkedWorktree(movedConfig, path.join(config.root, '_pool_2'));
+  assert.equal(JSON.parse(await fs.readFile(manifest, 'utf8')).source, await fs.realpath(moved));
+
+  // A second checkout of the same remote while the recorded one still exists is a different source.
+  const other = path.join(root, 'other-source');
+  await git(root, 'clone', '-q', path.join(root, 'remote.git'), other);
+  const otherConfig: WorkspaceConfig = { ...config, checkout: { ...config.checkout!, source: other } };
+  await assert.rejects(ensureLinkedWorktree(otherConfig, path.join(config.root, '_pool_3')), /different source checkout/);
+  assert.equal(JSON.parse(await fs.readFile(manifest, 'utf8')).source, await fs.realpath(moved));
+});
