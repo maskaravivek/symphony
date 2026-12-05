@@ -15,7 +15,7 @@ import {
   localMidnight,
   stripPauseBlock,
   trimContext,
-  type InboxSubject, attentionFromStore } from './inbox.js';
+  type InboxSubject, attentionFromStore, withoutCoveredReminders } from './inbox.js';
 import { loadOverviewState } from './overviewState.js';
 import { resolveDashboardSources } from './sources.js';
 import { createDashboardFixture, fixtureRunState, FIXTURE_NOW } from './testFixtures.js';
@@ -291,8 +291,28 @@ test('an agent reminder linked to its issue offers dismiss and retry and points 
   assert.equal(linked.task_key, 'ai-photographer/34');
   assert.equal(linked.issue_number, 34);
   assert.equal(linked.issue_url, source.url);
-  // Items raised before the link existed still offer only dismiss.
-  assert.deepEqual(attentionFromStore({ ...base, source }).actions, ['resolve']);
+  // Items raised before the link existed still offer only dismiss, but still name their issue.
+  const unlinked = attentionFromStore({ ...base, source });
+  assert.deepEqual(unlinked.actions, ['resolve']);
+  assert.equal(unlinked.issue_number, 34);
+});
+
+test('a reminder about a task that already has a question waiting is left out', () => {
+  const reminder = (id: string, ref: string, task_key?: string) => attentionFromStore({
+    id, key: `permission:${id}`, kind: 'permission', summary: 'No self-hosted runner', action: 'Create a registration token',
+    deadline: null, source: { type: 'task', repo_id: 'markdownlist', ref, url: null, task_key },
+    status: 'open', first_seen: '2026-12-05T20:00:00.000Z', last_seen: '2026-12-05T20:00:00.000Z', count: 1,
+    notified_at: null, resolved_at: null, resolution: null,
+  });
+  const question = { ...reminder('q', 'x'), id: 'needs_info:markdownlist/28', kind: 'question' as const, task_key: 'markdownlist/28', issue_number: 28, attention_id: undefined };
+  const items = [
+    question,
+    reminder('old', 'mangoappstudio/markdownlist#28'),
+    reminder('linked', 'mangoappstudio/markdownlist#28', 'markdownlist#28'),
+    reminder('other', 'mangoappstudio/markdownlist#30'),
+  ];
+  assert.deepEqual(withoutCoveredReminders(items).map((item) => item.id), ['needs_info:markdownlist/28', 'attention:other']);
+  assert.deepEqual(withoutCoveredReminders(items.slice(1)).map((item) => item.id), ['attention:old', 'attention:linked', 'attention:other'], 'without a question every reminder stays');
 });
 
 test('attention blocks are stripped from the context like pause blocks', () => {

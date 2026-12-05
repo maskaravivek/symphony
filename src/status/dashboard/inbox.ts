@@ -282,7 +282,8 @@ export function attentionFromStore(entry: StoreAttentionItem): AttentionItem {
     task_key: task?.task_key ?? null,
     title: entry.summary,
     detail: triage ? TRIAGE_ACTION : entry.action || null,
-    issue_number: task?.issue_number ?? (triage ? Number(ref![2]) : null),
+    // Items raised before they carried a task key still name their issue in `ref`.
+    issue_number: task?.issue_number ?? (ref && (triage || entry.source.type === 'task') ? Number(ref[2]) : null),
     issue_url: isIssue ? url : null,
     pr_number: null,
     pr_url: isPr ? url : null,
@@ -296,6 +297,26 @@ export function attentionFromStore(entry: StoreAttentionItem): AttentionItem {
     required_action: triage ? TRIAGE_ACTION : entry.action || null,
     telegram_notified_at: entry.notified_at,
   };
+}
+
+const ASKING_KINDS = new Set<InboxKind>(['question', 'plan_approval', 'grooming_decision']);
+
+function subjectKeys(item: AttentionItem): string[] {
+  const keys: string[] = [];
+  if (item.task_key) keys.push(item.task_key);
+  if (item.repo_id && item.issue_number !== null) keys.push(`${item.repo_id}#${item.issue_number}`);
+  return keys;
+}
+
+/**
+ * Drops store reminders about a task that already has a question waiting. An agent that pauses may
+ * also write a SYMPHONY_ATTENTION block about the same blocker; its question already asks the user,
+ * so the reminder would be a second card for one decision. Call after `enrichAttention` sets kinds.
+ */
+export function withoutCoveredReminders(items: AttentionItem[]): AttentionItem[] {
+  const asking = new Set(items.filter((item) => item.kind && ASKING_KINDS.has(item.kind)).flatMap(subjectKeys));
+  if (asking.size === 0) return items;
+  return items.filter((item) => item.kind !== 'attention' || !subjectKeys(item).some((key) => asking.has(key)));
 }
 
 export async function loadStoreAttention(sources: DashboardSources): Promise<AttentionItem[]> {

@@ -164,6 +164,18 @@ test('loop attention blocks become items, an exhausted loop raises one, and a la
  assert.deepEqual(open.map(item=>[item.key,item.summary,item.source.ref]),[['connection:posthog','PostHog is not connected','quality']]);
 });
 
+test('a loop that pauses does not also raise its attention blocks',async t=>{
+ const {listAttention}=await import('../attention/attention.js');
+ const command=`printf 'SYMPHONY_PAUSE\\nreason: No runner\\nquestion: Which runner?\\noptions:\\n- Jetson\\n- Mac\\nEND_SYMPHONY_PAUSE\\n\\nSYMPHONY_ATTENTION\\nkind: permission\\ntopic: runner\\nsummary: No runner is registered\\naction: Create a registration token\\nEND_SYMPHONY_ATTENTION\\n' > "$SYMPHONY_LAST_MESSAGE_PATH"`;
+ const f=await fixture(t,command);
+ const attentionDir=path.join(path.dirname(f.workflow),'.symphony','attention');
+ const agent=new Orchestrator({workflowPath:f.workflow,repoId:'default',attentionDir});
+ t.after(()=>agent.shutdown('test'));
+ await agent.tickOnce();await idle(agent);
+ assert.equal((await readLoopState(f.config,'quality'))?.status,'paused');
+ assert.deepEqual(await listAttention(attentionDir),[],'the pause question already asks the user');
+});
+
 test('attention an issue run raises is linked to that issue so it can be retried',async t=>{
  const f=await fixture(t,'true'),{config}=f;
  const issue={id:'I_34',identifier:'example/app#34',number:34,url:'https://github.com/example/app/issues/34'} as any;

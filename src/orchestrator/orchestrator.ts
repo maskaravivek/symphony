@@ -859,10 +859,16 @@ export class Orchestrator {
     }
   }
 
-  /** SYMPHONY_ATTENTION blocks in an agent's final message become attention items. */
-  private async raiseAgentAttention(lastMessagePath: string | null | undefined, source: AttentionSource): Promise<void> {
+  /**
+   * SYMPHONY_ATTENTION blocks in an agent's final message become attention items. A run that ended
+   * cleanly with SYMPHONY_PAUSE already asks the user through its pause question, so its attention
+   * blocks would only show the same blocker a second time; they are skipped.
+   */
+  private async raiseAgentAttention(lastMessagePath: string | null | undefined, source: AttentionSource, exitedCleanly: boolean): Promise<void> {
     if (!this.attentionDir || !lastMessagePath) return;
-    for (const block of parseAttentionBlocks(await this.readLastMessage(lastMessagePath))) {
+    const message = await this.readLastMessage(lastMessagePath);
+    if (exitedCleanly && parsePauseRequest(message)) return;
+    for (const block of parseAttentionBlocks(message)) {
       await this.raiseAttentionItem({ ...block, source });
     }
   }
@@ -3236,7 +3242,7 @@ export class Orchestrator {
         });
         await captureVerificationSnapshot(workspacePath, sessionArtifactDir, { code, signal });
         if (!cancelledReason) {
-          await this.raiseAgentAttention(lastMessagePath, this.issueAttentionSource(config, issue));
+          await this.raiseAgentAttention(lastMessagePath, this.issueAttentionSource(config, issue), code === 0 && !signal);
         }
 
         if (cancelledReason) {
@@ -4405,7 +4411,7 @@ ${JSON.stringify(episodeSummary, null, 2)}
     await updateRunState(workspacePath,cur=>cur?{...cur,worker_pid:agent.child.pid ?? null,loop_coordinator_pid:null,
       agent_log_path:path.join(artifacts,'agent.stdout.log'),updated_at:new Date().toISOString()}:null);
     const result = await agent.exit;
-    if (!signal.aborted) await this.raiseAgentAttention(lastMessagePath, this.loopAttentionSource(config, loop));
+    if (!signal.aborted) await this.raiseAgentAttention(lastMessagePath, this.loopAttentionSource(config, loop), result.code === 0 && !result.signal);
     if (result.code !== null && provider.usage_limit_exit_codes?.includes(result.code) && provider.usage_limit_backoff_ms > 0) {
       this.providerUsageLimitBackoffUntil.set(providerLimitKey(provider),nowMs()+provider.usage_limit_backoff_ms);
       await this.retryScheduledLoop(config,loop,'provider usage limit',true,provider.usage_limit_backoff_ms);
