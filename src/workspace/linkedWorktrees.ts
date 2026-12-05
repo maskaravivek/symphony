@@ -17,6 +17,36 @@ const queues = new Map<string, Promise<unknown>>();
 const mirrorFor = (root: string) => path.join(root, '.symphony', 'repository.git');
 const markerName = 'symphony-workspace.json';
 
+/**
+ * Git errors that mean the local object store lost objects it claims to have (a mirror damaged on disk), as opposed
+ * to a network or auth failure. Fetching against such a store fails every time until it is repaired.
+ */
+const CORRUPT_OBJECTS = /unresolved delta|invalid index-pack output|did not send all necessary objects|missing (blob|tree|commit) [0-9a-f]{7,}|bad object [0-9a-f]{7,}|unable to read [0-9a-f]{7,}|object file \S+ is (corrupt|empty)|loose object [0-9a-f]{7,}.* is corrupt|packfile .* (is corrupt|cannot be accessed)/i;
+
+export const looksLikeCorruptObjects = (text: string): boolean => CORRUPT_OBJECTS.test(text);
+
+/**
+ * Re-downloads every object from origin into the repository a workspace uses (the shared mirror for linked
+ * worktrees), without trusting what is already there. Only adds objects: worktrees, branches and local work are
+ * untouched. Repairs of one repository are serialized.
+ */
+export async function repairWorkspaceObjects(workspace: string, signal?: AbortSignal): Promise<string> {
+  const common = await git(workspace, ['rev-parse', '--path-format=absolute', '--git-common-dir'], signal);
+  const previous = queues.get(common) ?? Promise.resolve();
+  const repair = previous.catch(() => undefined).then(async () => {
+    await exec('git', ['-C', common, 'fetch', '--quiet', '--refetch', 'origin'], {
+      signal, timeout: 30 * 60_000, maxBuffer: 8 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+    });
+  });
+  queues.set(common, repair);
+  try {
+    await repair;
+  } finally {
+    if (queues.get(common) === repair) queues.delete(common);
+  }
+  return common;
+}
+
 /** Only our own mirror and per-worktree ownership record grant cleanup/reuse authority. */
 export async function ownsLinkedWorktree(root: string, workspace: string): Promise<boolean> {
   try {

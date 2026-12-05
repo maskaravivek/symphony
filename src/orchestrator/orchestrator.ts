@@ -1,6 +1,6 @@
 import { readLoopState, loopWorkspace } from '../loops/state.js';
 import { JOB_RETENTION_MS, consumeWake, isJobId, listJobs, readJob, removeJobRecord, withJobLoops } from '../jobs/jobs.js';
-import { ownsLinkedWorktree, removeLinkedWorktree } from '../workspace/linkedWorktrees.js';
+import { looksLikeCorruptObjects, ownsLinkedWorktree, removeLinkedWorktree, repairWorkspaceObjects } from '../workspace/linkedWorktrees.js';
 import { nodeRuntimeInstructions } from '../utils/runtimePaths.js';
 import { readPreparation, writePreparation, clearPreparation } from '../workspace/preparation.js';
 import { GROOMING_LABEL, groomingSource, groomingInstructions, parseGroomingResult, groomingBrief } from '../grooming/grooming.js';
@@ -2819,13 +2819,28 @@ export class Orchestrator {
       const beforeRunLogPath = hookLogPath(workspacePath, 'before_run');
       preAgentHookLogs.push({ source: beforeRunLogPath, name: 'before_run.log' });
       log('info', 'workspace_before_run_hook_started', { ...workspaceFields, event: 'workspace_before_run_hook_started', hook_log_path: beforeRunLogPath });
+      const runBeforeHook = () => runHookScript(rendered, workspacePath, config.hooks.timeout_ms, {
+        env: hookEnv,
+        logPath: beforeRunLogPath,
+        streamOutput: shouldStreamHookOutput(),
+        signal: signal,
+      });
       try {
-        await runHookScript(rendered, workspacePath, config.hooks.timeout_ms, {
-          env: hookEnv,
-          logPath: beforeRunLogPath,
-          streamOutput: shouldStreamHookOutput(),
-          signal: signal,
-        });
+        try {
+          await runBeforeHook();
+        } catch (err) {
+          // A damaged local object store fails every fetch the same way: repair it from origin once and retry.
+          const message = err instanceof Error ? err.message : String(err);
+          const hookLog = await fs.readFile(beforeRunLogPath, 'utf8').catch(() => '');
+          if (signal?.aborted || !looksLikeCorruptObjects(`${message}\n${hookLog.slice(-4000)}`)) throw err;
+          log('warn', 'workspace_objects_corrupt', { ...workspaceFields, event: 'workspace_objects_corrupt', error: message.slice(0, 300) });
+          const repaired = await repairWorkspaceObjects(workspacePath, signal).catch((repairError) => {
+            log('error', 'workspace_objects_repair_failed', { ...workspaceFields, event: 'workspace_objects_repair_failed', error: repairError instanceof Error ? repairError.message.slice(0, 300) : String(repairError) });
+            throw err;
+          });
+          log('info', 'workspace_objects_repaired', { ...workspaceFields, event: 'workspace_objects_repaired', repository: repaired });
+          await runBeforeHook();
+        }
       } catch (err) {
         log('error', 'workspace_before_run_hook_failed', {
           ...workspaceFields,

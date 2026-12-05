@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { ensureLinkedWorktree, ownsLinkedWorktree, removeLinkedWorktree } from './linkedWorktrees.js';
+import { ensureLinkedWorktree, looksLikeCorruptObjects, ownsLinkedWorktree, removeLinkedWorktree, repairWorkspaceObjects } from './linkedWorktrees.js';
 import { WorkspaceManager } from './workspaceManager.js';
 import { disposableCheckout } from '../storage/checkoutSafety.js';
 import { maintainStorage } from '../storage/maintenance.js';
@@ -334,4 +334,46 @@ test('a moved source checkout with the same origin keeps its shared repository; 
   const otherConfig: WorkspaceConfig = { ...config, checkout: { ...config.checkout!, source: other } };
   await assert.rejects(ensureLinkedWorktree(otherConfig, path.join(config.root, '_pool_3')), /different source checkout/);
   assert.equal(JSON.parse(await fs.readFile(manifest, 'utf8')).source, await fs.realpath(moved));
+});
+
+test('a mirror that lost objects is recognised from git errors and repaired from origin without touching worktrees', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'symphony-repair-'));
+  try {
+    const origin = path.join(root, 'origin'), mirror = path.join(root, 'mirror.git'), work = path.join(root, 'work');
+    await fs.mkdir(origin); await git(origin, 'init', '-q', '-b', 'main');
+    await git(origin, 'config', 'user.email', 'test@example.com'); await git(origin, 'config', 'user.name', 'Test');
+    for (const n of [1, 2, 3]) { await fs.writeFile(path.join(origin, `f${n}.txt`), `content ${n}`); await git(origin, 'add', '.'); await git(origin, 'commit', '-qm', `c${n}`); }
+    await git(root, 'clone', '-q', '--bare', '--no-local', origin, mirror);
+    await git(mirror, 'config', 'remote.origin.fetch', '+refs/heads/*:refs/remotes/origin/*');
+    await git(mirror, 'fetch', '-q', 'origin');
+    await git(mirror, 'worktree', 'add', '-q', '--detach', work, 'origin/main');
+    await fs.writeFile(path.join(work, 'local.txt'), 'uncommitted work');
+
+    // Lose every packed object, as a damaged mirror does, while refs still point at them.
+    for (const file of await fs.readdir(path.join(mirror, 'objects', 'pack'))) await fs.rm(path.join(mirror, 'objects', 'pack', file));
+    const broken = await exec('git', ['fsck', '--connectivity-only'], { cwd: mirror }).then(() => '', (error: { stdout?: string; stderr?: string }) => `${error.stdout}${error.stderr}`);
+    assert.ok(looksLikeCorruptObjects(broken), broken);
+
+    assert.equal(await repairWorkspaceObjects(work), await fs.realpath(mirror));
+    await git(mirror, 'fsck', '--connectivity-only');
+    assert.equal(await fs.readFile(path.join(work, 'local.txt'), 'utf8'), 'uncommitted work');
+    assert.equal(await git(work, 'log', '-1', '--format=%s', 'origin/main'), 'c3');
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
+test('corrupt-object errors are told apart from network and auth failures', () => {
+  for (const message of [
+    'fatal: pack has 1 unresolved delta\nfatal: fetch-pack: invalid index-pack output',
+    'error: remote did not send all necessary objects',
+    'missing blob 6cbf68c40d1175ec4a031caea813cf43a48b798c',
+    'fatal: bad object 4283536abc',
+    'error: object file .git/objects/ab/cdef123456 is empty',
+  ]) assert.ok(looksLikeCorruptObjects(message), message);
+  for (const message of [
+    'fatal: unable to access \'https://github.com/x/y/\': Could not resolve host: github.com',
+    'git@github.com: Permission denied (publickey).',
+    'fatal: couldn\'t find remote ref feature/x',
+  ]) assert.equal(looksLikeCorruptObjects(message), false, message);
 });
