@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import type { AttentionItem } from './attention.js';
-import { reminderIssueNumber, resolveRemindersForClosedIssues } from './closedIssues.js';
+import { reminderIssueNumber, resolveRemindersForClosedIssues, resolveRemindersForResumedIssue } from './closedIssues.js';
 
 function item(id: string, patch: Omit<Partial<AttentionItem>, 'source'> & { source?: Partial<AttentionItem['source']> } = {}): AttentionItem {
   const { source, ...rest } = patch;
@@ -56,4 +56,24 @@ test('past the lookup budget, the next sweep starts where the last one stopped',
   assert.deepEqual(first.checked, [1, 2]);
   const second = await sweep(first.next);
   assert.deepEqual(second.checked, [3, 1]);
+});
+
+test('when an answered issue resumes, the reminders raised before it are resolved', async () => {
+  const resolved: string[] = [];
+  const result = await resolveRemindersForResumedIssue({
+    items: [
+      item('runner', { kind: 'permission', source: { type: 'task', ref: 'mangoappstudio/taskdrop#48', url: null } }),
+      item('shared', { kind: 'connection', count: 3 }),
+      item('decision'),
+      item('after', { last_seen: '2026-12-06T09:00:00.000Z' }),
+      item('other', { source: { ref: 'mangoappstudio/taskdrop#45', url: null } }),
+      item('triage', { key: 'decision:triage:taskdrop#48' }),
+    ],
+    repoId: 'taskdrop',
+    issueNumber: 48,
+    before: '2026-12-06T08:00:00.000Z',
+    resolve: async (id) => { resolved.push(id); },
+  });
+  assert.deepEqual(result, ['runner', 'decision']);
+  assert.deepEqual(resolved, result);
 });

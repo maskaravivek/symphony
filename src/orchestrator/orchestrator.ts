@@ -53,7 +53,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { pruneSessionArtifacts, sessionArtifactDirectory } from '../artifacts/sessionArtifacts.js';
 import { writeRepoHeartbeat } from '../status/heartbeat.js';
 import { ATTENTION_PROTOCOL, listAttention, parseAttentionBlocks, raiseAttention, resolveAttention, type AttentionSource, type RaiseAttentionInput } from '../attention/attention.js';
-import { CLOSED_ISSUE_SWEEP_INTERVAL_MS, resolveRemindersForClosedIssues } from '../attention/closedIssues.js';
+import { CLOSED_ISSUE_SWEEP_INTERVAL_MS, resolveRemindersForClosedIssues, resolveRemindersForResumedIssue } from '../attention/closedIssues.js';
 import type { RepoHeartbeat } from '../status/dashboardTypes.js';
 import { HANDLED_LABELS, TRIAGE_ALERT_INTERVAL_MS, readTriageAlertsState, runTriageAlerts, triageAlertsStatePath, writeTriageAlertsState } from '../triageAlerts/triageAlerts.js';
 import { BUILD_WATCH_DEFAULTS, buildWatchDue, buildWatchStatePath, defaultPriorityLabel, readBuildWatchState, runBuildWatch, writeBuildWatchState } from '../buildWatch/buildWatch.js';
@@ -848,6 +848,22 @@ export class Orchestrator {
     } catch (err) {
       if (this.handleGithubRateLimit(config, err, 'closed_issue_sweep_rate_limited')) return;
       log('warn', 'closed_issue_sweep_failed', { event: 'closed_issue_sweep_failed', repo_id: repoId, error: err instanceof Error ? err.message : String(err) } as LogFields);
+    }
+  }
+
+  /** A paused task that resumes was answered: its earlier reminders are handled or get raised again by the resumed agent. */
+  private async resolveRemindersForResumedIssue(config: WorkflowConfig, issueNumber: number): Promise<void> {
+    if (!this.attentionDir) return;
+    try {
+      await resolveRemindersForResumedIssue({
+        items: await listAttention(this.attentionDir),
+        repoId: this.repoId ?? config.tracker.repo,
+        issueNumber,
+        before: new Date().toISOString(),
+        resolve: (id, resolution) => this.resolveAttentionItem(id, resolution),
+      });
+    } catch (err) {
+      log('warn', 'resumed_issue_reminders_failed', { event: 'resumed_issue_reminders_failed', repo_id: this.repoId ?? undefined, error: err instanceof Error ? err.message : String(err) } as LogFields);
     }
   }
 
@@ -2831,6 +2847,7 @@ export class Orchestrator {
         ? previousWorkspaceState
         : null;
     const isPausedResume = (existingState?.status === 'paused' || existingState?.status === 'retry-wait') && !existingState.preparation_incomplete;
+    if (existingState?.status === 'paused' && issue.number !== null) await this.resolveRemindersForResumedIssue(config, issue.number);
 
     const hasGitRepoBeforeRun = skipsWorkspaceHooks ? false : await workspaceManager.hasGitRepo(workspacePath);
     if (hasGitRepoBeforeRun && !isPausedResume) {

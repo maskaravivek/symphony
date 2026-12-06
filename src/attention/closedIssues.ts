@@ -22,8 +22,9 @@ const TRIAGE_KEY = /^decision:triage:/;
  * The issue (or pull request) number an open reminder is about, when it belongs to `repoId`.
  * Reads the bridge task key first, then the ref (`repo#n` or `owner/repo#n`), then the URL.
  */
-export function reminderIssueNumber(item: AttentionItem, repoId: string): number | null {
-  if (item.status !== 'open' || MACHINE_KINDS.has(item.kind) || TRIAGE_KEY.test(item.key)) return null;
+export function reminderIssueNumber(item: AttentionItem, repoId: string, options: { machineKinds?: boolean } = {}): number | null {
+  if (item.status !== 'open' || TRIAGE_KEY.test(item.key)) return null;
+  if (MACHINE_KINDS.has(item.kind) && !options.machineKinds) return null;
   const { source } = item;
   if (source.type !== 'task' && source.type !== 'agent') return null;
   if (source.repo_id !== repoId) return null;
@@ -76,4 +77,30 @@ export async function resolveRemindersForClosedIssues(options: ClosedIssueSweepO
 
 function oldest(items: AttentionItem[]): string {
   return items.map((item) => item.first_seen).sort()[0] ?? '';
+}
+
+/**
+ * When a paused task resumes (the user answered it, from the dashboard, Telegram or GitHub), the
+ * reminders its agent raised before the pause have been dealt with or are about to be rechecked:
+ * the resumed agent raises them again if the problem is still there. Resolves the open reminders
+ * about that issue last seen before the resume. A connection or permission reminder is resolved
+ * only when it was raised once, so one shared by several tasks stays open.
+ */
+export async function resolveRemindersForResumedIssue(options: {
+  items: AttentionItem[];
+  repoId: string;
+  issueNumber: number;
+  /** When the resumed run started; reminders seen after it are about this run and stay. */
+  before: string;
+  resolve: (id: string, resolution: string) => Promise<void>;
+}): Promise<string[]> {
+  const resolved: string[] = [];
+  for (const item of options.items) {
+    if (reminderIssueNumber(item, options.repoId, { machineKinds: true }) !== options.issueNumber) continue;
+    if (item.last_seen >= options.before) continue;
+    if (MACHINE_KINDS.has(item.kind) && item.count > 1) continue;
+    await options.resolve(item.id, `the issue (#${options.issueNumber}) was answered and its agent resumed`);
+    resolved.push(item.id);
+  }
+  return resolved;
 }
