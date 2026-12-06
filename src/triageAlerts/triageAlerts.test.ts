@@ -36,7 +36,7 @@ function harness(issues: WatchIssue[]) {
   return { raised, resolved, queried, run, issues };
 }
 
-test('p0 and p1 issues nobody queued are sent once; queued, paused, groomed, new and low-priority ones are not', async () => {
+test('p0 and p1 issues nobody queued are sent once; queued, paused, handed off, groomed, new and low-priority ones are not', async () => {
   const h = harness([
     issue(1, ['priority:p0', 'needs-triage']),
     issue(2, ['priority:p1', 'ready-for-human']),
@@ -50,7 +50,7 @@ test('p0 and p1 issues nobody queued are sent once; queued, paused, groomed, new
   const state: TriageAlertsState = { notified: {} };
   const result = await h.run(state);
   assert.deepEqual(h.queried, ['priority:p0', 'priority:p1']);
-  assert.deepEqual(result.raised, [1, 8, 2]);
+  assert.deepEqual(result.raised, [1, 8], 'an issue handed to the user already waits on them');
   assert.equal(h.raised[0]!.key, triageAttentionKey('app', 1));
   assert.equal(h.raised[0]!.kind, 'decision');
   assert.match(h.raised[0]!.summary, /^app#1 is priority:p0 but nobody has queued it for an agent: Issue 1$/);

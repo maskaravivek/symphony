@@ -33,7 +33,7 @@ export interface TriageAlertsState {
 export const TRIAGE_ALERT_GRACE_MS = 30 * 60_000;
 export const TRIAGE_ALERT_INTERVAL_MS = 15 * 60_000;
 /** Lifecycle labels that already put an issue in front of the user or an agent (the tracker's own labels are added). */
-export const HANDLED_LABELS = ['ready-for-agent', 'agent-running', 'needs-info', 'requires-grooming', 'blocked', 'wontfix', 'interactive', 'epic', 'symphony-failed'];
+export const HANDLED_LABELS = ['ready-for-agent', 'agent-running', 'needs-info', 'ready-for-human', 'requires-grooming', 'blocked', 'wontfix', 'interactive', 'epic', 'symphony-failed'];
 
 export const triageAlertsStatePath = (workspaceRoot: string) => path.join(workspaceRoot, '.symphony', 'triage-alerts.json');
 export const triageAttentionKey = (repoId: string, number: number) => `decision:triage:${repoId}#${number}`;

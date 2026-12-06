@@ -300,6 +300,15 @@ export function attentionFromStore(entry: StoreAttentionItem): AttentionItem {
 }
 
 const ASKING_KINDS = new Set<InboxKind>(['question', 'plan_approval', 'grooming_decision']);
+/** Cards that hand a task to the user without asking a question: a reminder's action is their next step. */
+const HANDOFF_KINDS = new Set<InboxKind>(['code_review', 'handoff']);
+/** A merge or review block is its own problem, so only a real handoff absorbs a reminder. */
+const HANDOFF_REASONS = new Set<AttentionItem['reason']>(['waiting_human', 'ready_for_review']);
+
+function covers(item: AttentionItem): boolean {
+  if (!item.kind) return false;
+  return ASKING_KINDS.has(item.kind) || (HANDOFF_KINDS.has(item.kind) && HANDOFF_REASONS.has(item.reason));
+}
 
 function subjectKeys(item: AttentionItem): string[] {
   const keys: string[] = [];
@@ -309,14 +318,36 @@ function subjectKeys(item: AttentionItem): string[] {
 }
 
 /**
- * Drops store reminders about a task that already has a question waiting. An agent that pauses may
- * also write a SYMPHONY_ATTENTION block about the same blocker; its question already asks the user,
- * so the reminder would be a second card for one decision. Call after `enrichAttention` sets kinds.
+ * Drops store reminders about a task that already has its own card. An agent that pauses may also
+ * write a SYMPHONY_ATTENTION block about the same blocker; its question already asks the user, so
+ * the reminder would be a second card for one decision. A task handed to the user (a review or a
+ * handoff) absorbs the reminder too, and takes the reminder's action as its required action, since
+ * that is usually the concrete next step. Call after `enrichAttention` sets kinds.
  */
 export function withoutCoveredReminders(items: AttentionItem[]): AttentionItem[] {
-  const asking = new Set(items.filter((item) => item.kind && ASKING_KINDS.has(item.kind)).flatMap(subjectKeys));
-  if (asking.size === 0) return items;
-  return items.filter((item) => item.kind !== 'attention' || !subjectKeys(item).some((key) => asking.has(key)));
+  const covering = new Map<string, AttentionItem>();
+  for (const item of items) {
+    if (!covers(item)) continue;
+    for (const key of subjectKeys(item)) if (!covering.has(key)) covering.set(key, item);
+  }
+  if (covering.size === 0) return items;
+  const out: AttentionItem[] = [];
+  const folded = new Map<AttentionItem, AttentionItem>();
+  for (const item of items) {
+    const card = item.kind === 'attention' ? subjectKeys(item).map((key) => covering.get(key)).find(Boolean) : undefined;
+    if (!card) {
+      out.push(item);
+      continue;
+    }
+    const action = item.required_action?.trim();
+    if (card.kind && HANDOFF_KINDS.has(card.kind) && action && action !== TRIAGE_ACTION) {
+      const target = folded.get(card) ?? { ...card };
+      folded.set(card, target);
+      if (!target.required_action) target.required_action = action;
+      else if (!target.required_action.includes(action)) target.required_action = `${target.required_action} · ${action}`;
+    }
+  }
+  return folded.size ? out.map((item) => folded.get(item) ?? item) : out;
 }
 
 export async function loadStoreAttention(sources: DashboardSources): Promise<AttentionItem[]> {

@@ -315,6 +315,27 @@ test('a reminder about a task that already has a question waiting is left out', 
   assert.deepEqual(withoutCoveredReminders(items.slice(1)).map((item) => item.id), ['attention:old', 'attention:linked', 'attention:other'], 'without a question every reminder stays');
 });
 
+test('a reminder about a task handed to the user folds into its card and lends it its action', () => {
+  const reminder = (id: string, action: string, key = `decision:${id}`) => attentionFromStore({
+    id, key, kind: 'decision', summary: 'Issue #48 is from a stale run', action,
+    deadline: null, source: { type: 'task', repo_id: 'taskdrop', ref: 'mangoappstudio/taskdrop#48', url: 'https://github.com/mangoappstudio/taskdrop/issues/48' },
+    status: 'open', first_seen: '2026-12-06T06:00:00.000Z', last_seen: '2026-12-06T06:00:00.000Z', count: 1,
+    notified_at: null, resolved_at: null, resolution: null,
+  });
+  const handoff = { ...reminder('h', 'x'), id: 'waiting_human:taskdrop/48', reason: 'waiting_human' as const, kind: 'code_review' as const, task_key: 'taskdrop/48', issue_number: 48, attention_id: undefined, required_action: null, detail: null };
+  const items = [
+    handoff,
+    reminder('advice', 'Close #48 by hand, or run the release workflow.'),
+    reminder('triage', 'ignored', 'decision:triage:taskdrop#48'),
+  ];
+  const result = withoutCoveredReminders(items);
+  assert.deepEqual(result.map((item) => item.id), ['waiting_human:taskdrop/48']);
+  assert.equal(result[0]!.required_action, 'Close #48 by hand, or run the release workflow.', 'the triage reminder adds nothing');
+  assert.equal(handoff.required_action, null, 'the input item is not changed');
+  const blocked = { ...handoff, id: 'merge_blocked:taskdrop:5', reason: 'merge_blocked' as const };
+  assert.equal(withoutCoveredReminders([blocked, items[1]!]).length, 2, 'a merge block is its own problem and keeps the reminder');
+});
+
 test('attention blocks are stripped from the context like pause blocks', () => {
   const text = 'I could not fix this.\n\nSYMPHONY_ATTENTION\nkind: connection\nsummary: token expired\nEND_SYMPHONY_ATTENTION\n\nSYMPHONY_PAUSE\nquestion: Reply when done?\nEND_SYMPHONY_PAUSE\n';
   assert.equal(stripPauseBlock(text), 'I could not fix this.');

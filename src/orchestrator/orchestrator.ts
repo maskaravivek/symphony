@@ -52,7 +52,8 @@ import { execFile, spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { pruneSessionArtifacts, sessionArtifactDirectory } from '../artifacts/sessionArtifacts.js';
 import { writeRepoHeartbeat } from '../status/heartbeat.js';
-import { ATTENTION_PROTOCOL, parseAttentionBlocks, raiseAttention, resolveAttention, type AttentionSource, type RaiseAttentionInput } from '../attention/attention.js';
+import { ATTENTION_PROTOCOL, listAttention, parseAttentionBlocks, raiseAttention, resolveAttention, type AttentionSource, type RaiseAttentionInput } from '../attention/attention.js';
+import { CLOSED_ISSUE_SWEEP_INTERVAL_MS, resolveRemindersForClosedIssues } from '../attention/closedIssues.js';
 import type { RepoHeartbeat } from '../status/dashboardTypes.js';
 import { HANDLED_LABELS, TRIAGE_ALERT_INTERVAL_MS, readTriageAlertsState, runTriageAlerts, triageAlertsStatePath, writeTriageAlertsState } from '../triageAlerts/triageAlerts.js';
 import { BUILD_WATCH_DEFAULTS, buildWatchDue, buildWatchStatePath, defaultPriorityLabel, readBuildWatchState, runBuildWatch, writeBuildWatchState } from '../buildWatch/buildWatch.js';
@@ -771,6 +772,8 @@ export class Orchestrator {
   private buildWatchByDefault: boolean;
   private triageAlerts: boolean;
   private lastTriageAlertsAt = 0;
+  private lastClosedIssueSweepAt = 0;
+  private closedIssueSweepStart = 0;
   private consecutiveWorkflowLoadFailures = 0;
 
   private stopped = false;
@@ -825,6 +828,26 @@ export class Orchestrator {
     } catch (err) {
       if (this.handleGithubRateLimit(config, err, 'triage_alerts_rate_limited')) return;
       log('warn', 'triage_alerts_failed', { event: 'triage_alerts_failed', repo_id: repoId, error: err instanceof Error ? err.message : String(err) } as LogFields);
+    }
+  }
+
+  /** Every 15 minutes, resolves agent reminders about this repository's issues once the issue is closed (see src/attention/closedIssues). */
+  private async resolveRemindersForClosedIssuesIfDue(config: WorkflowConfig, trackerClient: GithubIssueTrackerClient): Promise<void> {
+    if (!this.attentionDir || Date.now() - this.lastClosedIssueSweepAt < CLOSED_ISSUE_SWEEP_INTERVAL_MS) return;
+    this.lastClosedIssueSweepAt = Date.now();
+    const repoId = this.repoId ?? config.tracker.repo;
+    try {
+      const result = await resolveRemindersForClosedIssues({
+        items: await listAttention(this.attentionDir),
+        repoId,
+        start: this.closedIssueSweepStart,
+        issueState: async (number) => (await trackerClient.fetchIssueOrPullRequestByNumber(number))?.state ?? null,
+        resolve: (id, resolution) => this.resolveAttentionItem(id, resolution),
+      });
+      this.closedIssueSweepStart = result.next;
+    } catch (err) {
+      if (this.handleGithubRateLimit(config, err, 'closed_issue_sweep_rate_limited')) return;
+      log('warn', 'closed_issue_sweep_failed', { event: 'closed_issue_sweep_failed', repo_id: repoId, error: err instanceof Error ? err.message : String(err) } as LogFields);
     }
   }
 
@@ -1164,6 +1187,7 @@ export class Orchestrator {
       await this.dispatchScheduledLoops(config, capacity);
       await this.runBuildWatchIfDue(config, trackerClient);
       await this.runTriageAlertsIfDue(config, trackerClient);
+      await this.resolveRemindersForClosedIssuesIfDue(config, trackerClient);
 
       let candidates: Issue[];
       let groomingCandidates: Issue[];

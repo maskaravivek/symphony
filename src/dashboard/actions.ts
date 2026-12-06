@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
-import { readAttention, resolveAttention } from '../attention/attention.js';
+import { listAttention, readAttention, resolveAttention } from '../attention/attention.js';
+import { reminderIssueNumber } from '../attention/closedIssues.js';
 import type { ActionResult, AttentionActionRequest, TaskActionRequest } from '../status/dashboardTypes.js';
 import type { BridgeBackend, BridgeTask } from '../telegram/bridge.js';
 import { requiredAction } from '../telegram/notifications.js';
@@ -349,6 +350,17 @@ export function createDashboardActions(options: DashboardActionsOptions): Dashbo
         }
         if (item.status === 'open') {
           await resolveAttention(options.attentionDir, item.id, request.action === 'queue' ? 'queued for an agent from the dashboard' : 'issue closed from the dashboard');
+        }
+        if (request.action === 'close_issue') {
+          // Every card about the closed issue goes at once: the task's own (until GitHub data
+          // refreshes, its labels still say it waits on the user) and other reminders about it.
+          await handled(`${issue.repoId}/${issue.number}`, HANDLED_CLOSED_MS);
+          for (const other of await listAttention(options.attentionDir).catch(() => [])) {
+            if (other.id === item.id || other.status !== 'open') continue;
+            const same = attentionIssue(other);
+            const about = same ? (same.repoId === issue.repoId ? same.number : null) : reminderIssueNumber(other, issue.repoId);
+            if (about === issue.number) await resolveAttention(options.attentionDir, other.id, 'issue closed from the dashboard');
+          }
         }
         options.onChange?.(issue.repoId);
         return {

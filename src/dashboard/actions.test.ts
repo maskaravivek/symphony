@@ -598,10 +598,16 @@ test('a triage reminder can queue or close its issue, which also dismisses the r
     assert.equal((await readAttention(dir, first.id))?.status, 'resolved');
 
     const second = await raise(8);
+    // An agent's own reminder about the same issue, and one about another issue.
+    const advice = await raiseAttention(dir, { kind: 'decision', summary: 'Stale run', action: 'Close #8 by hand', source: { type: 'agent', repo_id: 'default', ref: 'mangoappstudio/mdedit#8', url: null } });
+    const elsewhere = await raiseAttention(dir, { kind: 'decision', summary: 'Other', action: 'Look at #10', source: { type: 'agent', repo_id: 'default', ref: 'mangoappstudio/mdedit#10', url: null } });
     const closed = await post(h.port, '/api/actions/attention', { id: second.id, action: 'close_issue' });
     assert.equal(closed.status, 200);
     assert.deepEqual(h.backend.closed, ['default#8']);
     assert.equal((await readAttention(dir, second.id))?.status, 'resolved');
+    assert.equal((await readAttention(dir, advice.id))?.status, 'resolved', 'every reminder about the closed issue goes');
+    assert.equal((await readAttention(dir, elsewhere.id))?.status, 'open');
+    assert.ok((await readHandledItems(handledItemsFileFor(h.workflowPath)))['default/8'], "the issue's own card leaves the inbox at once");
 
     // The issue cannot be queued: say so and keep the reminder.
     const third = await raise(9);
