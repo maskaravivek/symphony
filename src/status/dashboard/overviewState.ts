@@ -422,6 +422,7 @@ async function runningTasks(locals: RepoLocalState[], access: ArtifactAccess, no
         started_at: startedAt,
         elapsed_ms: Number.isFinite(startedMs) ? Math.max(0, now.getTime() - startedMs) : null,
         last_activity: null,
+        last_activity_kind: null,
         last_activity_at: task.last_activity_at ?? null,
         usage: null,
         pr_number: task.pr_number,
@@ -441,6 +442,7 @@ async function runningTasks(locals: RepoLocalState[], access: ArtifactAccess, no
         overviewAgentUsage(access, log),
       ]);
       task.last_activity = activity?.text ?? null;
+      task.last_activity_kind = activity?.kind ?? null;
       task.last_activity_at = activity?.at ?? task.last_activity_at;
       task.usage = usage;
     }),

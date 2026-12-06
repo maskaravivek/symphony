@@ -7,7 +7,7 @@ import { tag, extLink, markdownView, reasonView, levelGlyph, loadingBlock, error
 import { agentLabel, tokenSummary, tokenTitle, absTime, lifecycleMeta, taskRef } from '../lib/format.js';
 import { errorMessage } from '../lib/api.js';
 import {
-  actionButtons, acceptsText, noteLabels, afterLine, leadLabel, githubUrl, hasOptions, taskItemRef,
+  actionButtons, acceptsText, noteLabels, afterLine, leadLabel, githubUrl, hasOptions, taskItemRef, activityIsCall,
 } from '../lib/inbox.js';
 
 const KNOWN_ACTIONS = ['reply', 'approve_plan', 'retry', 'resolve', 'close_issue', 'queue'];
@@ -215,7 +215,7 @@ export function taskDetail({ entry, taskKey, evidence, result, generatedAt, draf
     tagEl = kindTag(entry.tag);
     lead = entry.stalled ? 'May be stalled' : 'Doing now';
     headline = r.last_activity?.trim() || 'Working; no output yet.';
-    headlineMono = Boolean(r.last_activity && /^\$ /.test(r.last_activity));
+    headlineMono = Boolean(r.last_activity) && activityIsCall(r);
     if (entry.stalled) context = h('p.context', entry.stalled.detail ?? entry.stalled.title);
     since = r.last_activity_at ? waitEl(r.last_activity_at, 'active ') : null;
     facts = [
@@ -297,7 +297,7 @@ export function taskDetail({ entry, taskKey, evidence, result, generatedAt, draf
     h('div.item-meta', tagEl, h('span', ref), since ? h('span', '· ', since) : null, h('span.item-gh-wrap', ghLink(url))),
     h('h1.item-title', { id: 'detail-title', tabindex: '-1' }, t.title ?? t.loop_id ?? t.task_key),
     result?.status === 'done' && !noteForm ? banner(result) : null,
-    h('section.ask', h('p.lead', lead), h('p.headline', { class: headlineMono ? 'mono' : null }, headline), context),
+    h('section.ask', h('p.lead', lead), h('p.headline', { class: headlineMono ? 'mono' : null, title: headlineMono ? headline : null }, headline), context),
     factsGrid(facts),
     result?.status === 'done' && noteForm ? sentBlock(result) : null,
     noteForm,

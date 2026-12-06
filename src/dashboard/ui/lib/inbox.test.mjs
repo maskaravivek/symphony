@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   inboxKind, inboxGroup, itemTag, itemGlance, itemRef, itemTitle, githubUrl, buildInbox, waitingByRepo, stepSelection,
-  composeReply, actionButtons, acceptsText, afterLine, briefSentence, healthLine, repoStateLine, sinceLastLooked, joinList, loopState,
+  composeReply, actionButtons, acceptsText, afterLine, briefSentence, healthLine, repoStateLine, sinceLastLooked, joinList, loopState, activityIsCall,
 } from './inbox.js';
 
 const overview = JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'mock', 'overview.json'), 'utf8'));
@@ -215,4 +215,19 @@ test('loopState', () => {
   assert.equal(loopState({ status: 'completed', next_due_at: '2026-11-10T14:00:00.000Z' }, now).next, 'due');
   assert.equal(loopState({ status: 'completed', next_due_at: '2026-11-10T16:00:00.000Z' }, now).next, 'scheduled');
   assert.equal(loopState({ status: 'never-run', next_due_at: null }, now).next, 'none');
+});
+
+test('a running card leads with its issue title; the latest action goes underneath', () => {
+  const ov = { running: [
+    { repo_id: 'myaarti', task_key: 'myaarti/73', issue_number: 73, title: 'Move jobs to self-hosted runners', last_activity: "Bash: cd /tmp/_pool_1; python3 - <<'EOF'", last_activity_kind: 'tool', last_activity_at: '2026-12-06T22:00:00.000Z' },
+    { repo_id: 'pantry', task_key: 'pantry/9', issue_number: 9, title: 'Fix paste', last_activity: 'Running the paste tests next.', last_activity_kind: 'message' },
+    { repo_id: 'atlas', task_key: 'atlas/5', issue_number: 5, title: 'Old log', last_activity: '$ yarn test' },
+  ] };
+  const [tool, message, legacy] = buildInbox(ov).running;
+  assert.equal(tool.glance, 'Move jobs to self-hosted runners');
+  assert.equal(tool.activity, "Bash: cd /tmp/_pool_1; python3 - <<'EOF'");
+  assert.equal(tool.activityMono, true);
+  assert.equal(message.activityMono, false);
+  assert.equal(legacy.activityMono, true, 'older data without a kind still spots a $ command');
+  assert.equal(activityIsCall({ last_activity: 'Bash: ls' }), false, 'without a kind only $ marks a command');
 });

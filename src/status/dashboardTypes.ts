@@ -221,6 +221,8 @@ export interface RunningTask {
   elapsed_ms: number | null;
   /** Last line/message the agent produced, trimmed to ~200 chars. */
   last_activity: string | null;
+  /** 'message' for something the agent wrote; 'command' or 'tool' for a call it made. */
+  last_activity_kind: string | null;
   last_activity_at: string | null;
   usage: TokenUsage | null;
   pr_number: number | null;

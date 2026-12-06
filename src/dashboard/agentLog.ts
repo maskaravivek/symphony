@@ -540,7 +540,7 @@ function isMissing(error: unknown): boolean {
 export async function lastAgentActivity(
   access: ArtifactAccess,
   filePath: string,
-): Promise<{ text: string; at: string | null } | null> {
+): Promise<{ text: string; at: string | null; kind: AgentLogItem['kind'] } | null> {
   let resolved: ResolvedArtifact;
   try {
     resolved = await resolveArtifactFile(access, filePath);
@@ -563,7 +563,7 @@ export async function lastAgentActivity(
   if (!item) return null;
   const summary = oneLine(item.title, TITLE_CHARS);
   if (!summary) return null;
-  return { text: summary, at: item.at ?? chunk.mtime };
+  return { text: summary, at: item.at ?? chunk.mtime, kind: item.kind };
 }
 
 /**

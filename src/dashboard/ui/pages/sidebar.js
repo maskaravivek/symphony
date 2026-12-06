@@ -27,6 +27,12 @@ function sinceEl(entry) {
 }
 
 /** One sidebar (or Home "Needs you") row. `compact` drops the title line. */
+/** The small line under a row: the ref, then what a running agent last did, or the title when the headline is something else. */
+function metaLine(entry) {
+  if (entry.activity) return [`${entry.ref} · `, h('span', { class: entry.activityMono ? 'mono' : null }, entry.activity)];
+  return entry.title && entry.title !== entry.glance ? `${entry.ref} · ${entry.title}` : entry.ref;
+}
+
 export function entryRow(entry, { href, selected = false, compact = false } = {}) {
   return h(
     'a.side-row',
@@ -43,8 +49,8 @@ export function entryRow(entry, { href, selected = false, compact = false } = {}
       compact ? h('span.rref', entry.ref) : null,
       h('span.rwhen', sinceEl(entry)),
     ),
-    h('span.rq', { class: entry.group === 'running' && /^\$ /.test(entry.glance) ? 'mono' : null }, entry.glance),
-    compact ? null : h('span.rmeta', entry.title && entry.title !== entry.glance ? `${entry.ref} · ${entry.title}` : entry.ref),
+    h('span.rq', entry.glance),
+    compact ? null : h('span.rmeta', metaLine(entry)),
   );
 }
 

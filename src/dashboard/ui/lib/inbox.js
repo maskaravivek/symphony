@@ -89,6 +89,13 @@ export function itemGlance(item) {
   return attentionTitle(item ?? {}).title;
 }
 
+/** True when a running task's last activity is a command or tool call rather than something the agent wrote. */
+export function activityIsCall(task) {
+  const kind = task?.last_activity_kind;
+  if (kind) return kind === 'command' || kind === 'tool';
+  return /^\$ /.test(task?.last_activity ?? '');
+}
+
 /** `repo #n`, `repo PR #n`, `repo loop`, or just the repository. */
 export function itemRef(item) {
   const repo = item?.repo_id ?? 'Symphony';
@@ -193,7 +200,9 @@ export function buildInbox(ov, { repo = '', handled = new Set() } = {}) {
       task: r,
       stalled: stale,
       tag: stale ? { label: 'Stalled', tone: 'warn' } : { label: 'Running', tone: 'accent' },
-      glance: r.last_activity?.trim() || taskTitle(r),
+      glance: taskTitle(r),
+      activity: r.last_activity?.trim() || null,
+      activityMono: activityIsCall(r),
       ref: taskItemRef(r),
       title: taskTitle(r),
       since: r.last_activity_at ?? r.started_at,
