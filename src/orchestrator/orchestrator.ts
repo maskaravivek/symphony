@@ -1515,7 +1515,7 @@ export class Orchestrator {
       if (this.running.has(issue.id)) continue;
       if (this.recoveringFinalizations.has(issue.id)) continue;
 
-      const existingState = await this.readRunStateForIssue(config, issue);
+      const existingState = await this.readRecoverableRunState(config, issue);
       const { workspace_path: fallbackWorkspacePath } = existingState
         ? { workspace_path: existingState.workspace_path }
         : await workspaceManager.ensureWorkspace(issue, { strategy: 'durable_issue_workspace' });
@@ -5311,6 +5311,18 @@ ${runContext}`;
     }
 
     return root;
+  }
+
+  /**
+   * The run an orphaned claim belongs to. A retry can run in a pool slot while an earlier run's
+   * finished state stays in the issue's own folder, so a slot still marked agent-running wins:
+   * recovering only the issue's folder would leave that slot reserved and its branch blocked.
+   */
+  private async readRecoverableRunState(config: WorkflowConfig, issue: Issue): Promise<RunState | null> {
+    const running = (await scanRunStates(config.workspace.root))
+      .filter((state) => state.status === 'agent-running' && (state.issue_id === issue.id || state.issue_number === issue.number))
+      .sort((a, b) => (b.updated_at ?? '').localeCompare(a.updated_at ?? ''));
+    return running[0] ?? await this.readRunStateForIssue(config, issue);
   }
 
   private async readRunStateForIssue(config: WorkflowConfig, issue: Issue): Promise<RunState | null> {
