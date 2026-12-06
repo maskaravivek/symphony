@@ -157,3 +157,32 @@ test('a running task whose worker process is gone is stale regardless of recent 
   assert.equal(task.worker_alive, false);
   assert.equal(task.stale, true);
 });
+
+test('an issue with an old cancelled folder and a live one shows the live run, whichever is read first', async () => {
+  for (const oldSlot of ['_pool_0', '_pool_9']) {
+    const fixture = await createDashboardFixture();
+    const sources = await resolveDashboardSources({ config: fixture.configPath, fresh: true });
+    const { writeRunState } = await import('../runState.js');
+    const old = path.join(fixture.workspaceRoot, oldSlot);
+    await writeRunState(old, fixtureRunState(old, {
+      status: 'cancelled',
+      updated_at: new Date(FIXTURE_NOW.getTime() - 3 * 60 * 60_000).toISOString(),
+      started_at: new Date(FIXTURE_NOW.getTime() - 20 * 60 * 60_000).toISOString(),
+    }));
+    // GitHub still says agent-running, which makes both folders count as running.
+    const local = await loadRepoLocalState(sources.repos[0]!, {
+      now: FIXTURE_NOW,
+      github: {
+        issues: new Map([[1, {
+          number: 1, identifier: 'acme/widget#1', title: 'Live', labels: ['agent-running'],
+          state: 'open', workflow_state: 'agent-running', url: null, updated_at: FIXTURE_NOW.toISOString(),
+        }]]),
+        pull_requests: [], last_refreshed_at: FIXTURE_NOW.toISOString(), last_error: null,
+        backoff_until: null, refreshing: false,
+      },
+    });
+    const task = local.tasks.find((entry) => entry.task_key === 'x/1')!;
+    assert.equal(task.workspace_path, path.join(fixture.workspaceRoot, '_pool_1'), `old folder ${oldSlot}`);
+    assert.equal(task.stale, false, `old folder ${oldSlot}`);
+  }
+});

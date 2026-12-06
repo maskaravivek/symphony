@@ -206,6 +206,21 @@ function lifecycleRank(lifecycle: TaskLifecycle): number {
   return LIFECYCLE_PRIORITY.indexOf(lifecycle);
 }
 
+/**
+ * Whether `a` should be the displayed run over `b` for the same task. GitHub labels apply to every
+ * folder an issue has used, so an old cancelled folder and the live one can rank the same; the one
+ * with a live worker, then the most recently updated, is the run actually going on.
+ */
+function preferSummary(
+  a: Pick<TaskSummary, 'lifecycle' | 'worker_alive' | 'updated_at'>,
+  b: Pick<TaskSummary, 'lifecycle' | 'worker_alive' | 'updated_at'>,
+): boolean {
+  const rank = lifecycleRank(a.lifecycle) - lifecycleRank(b.lifecycle);
+  if (rank !== 0) return rank < 0;
+  if ((a.worker_alive === true) !== (b.worker_alive === true)) return a.worker_alive === true;
+  return a.updated_at >= b.updated_at;
+}
+
 function withGithub(state: RunState, meta: GithubIssueMeta | undefined): RunState {
   if (!meta) return state;
   return {
@@ -609,7 +624,7 @@ export async function loadRepoLocalState(source: DashboardRepoSource, options: L
       drafts.set(draft.summary.task_key, draft);
       return;
     }
-    const preferExisting = lifecycleRank(existing.summary.lifecycle) <= lifecycleRank(draft.summary.lifecycle);
+    const preferExisting = preferSummary(existing.summary, draft.summary);
     const preferred = preferExisting ? existing : draft;
     const other = preferExisting ? draft : existing;
     const a = preferred.summary;
