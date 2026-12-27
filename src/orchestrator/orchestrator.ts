@@ -92,6 +92,8 @@ interface TickHeartbeatState {
 }
 
 const MAX_HEARTBEAT_LIST_ENTRIES = 50;
+/** Setup (workspace/hook) failures before any agent starts are retried this many times, then the issue is marked failed. */
+export const MAX_SETUP_RETRIES = 3;
 
 function emptyHeartbeatObservations(): HeartbeatObservations {
   return { dispatch_deferrals: [], dispatch_blocks: new Map(), protected_workspaces: [] };
@@ -2668,8 +2670,9 @@ export class Orchestrator {
       log(interrupted || deferred ? 'info' : 'error', 'issue_preparation_failed', { ...getIssueLogFields(config, issue, this.repoId), event: 'issue_preparation_failed', error: detail });
       if (!interrupted || shouldRetryCancelledRun(reservation.cancelled_reason ?? '')) {
         // No coding agent started: infrastructure retries must not exhaust its attempt budget.
-        await this.scheduleRetry(config, issue, opts.attempt - 1, `preparation_error: ${detail}`, reservation.workspace_path || undefined, mode, setupFailures + 1);
-        if (!interrupted && !deferred) {
+        const countsTowardLimit = !interrupted && !deferred;
+        const scheduled = await this.scheduleRetry(config, issue, opts.attempt - 1, `preparation_error: ${detail}`, reservation.workspace_path || undefined, mode, setupFailures + 1, countsTowardLimit ? setupFailures : undefined);
+        if (scheduled && countsTowardLimit) {
           const marker = `<!-- symphony-setup:${issue.identifier} -->`;
           await new GithubIssueTrackerClient(config.tracker).upsertStatusComment(issue.number!, marker,
             `${marker}\n### Symphony setup recovery\n\nSetup is blocked; Symphony will retry automatically with backoff. Implementation attempt ${opts.attempt} is preserved.\n\nReason: ${detail.slice(0, 3000)}`).catch(noticeError => {
@@ -5571,7 +5574,12 @@ ${runContext}`;
     return state;
   }
 
-  private async scheduleRetry(config: WorkflowConfig, issue: Issue, attempt: number, reason: string, workspacePath?: string, modeOverride?: AgentMode, backoffAttempt?: number): Promise<void> {
+  /**
+   * Schedules the next attempt, or marks the issue failed when it is out of attempts. `setupFailures`
+   * is passed only for setup failures before any agent started: those do not spend agent attempts,
+   * but more than MAX_SETUP_RETRIES of them in a row also fail the issue. Returns whether a retry was scheduled.
+   */
+  private async scheduleRetry(config: WorkflowConfig, issue: Issue, attempt: number, reason: string, workspacePath?: string, modeOverride?: AgentMode, backoffAttempt?: number, setupFailures?: number): Promise<boolean> {
     const retryState = workspacePath ? await readRunState(workspacePath) : null;
     const retrySessionId = retryState?.session_id ?? null;
     if (retryState?.agent_mode === 'pr-review' && retryState.finalization_context?.review_pr?.review_key) {
@@ -5583,13 +5591,15 @@ ${runContext}`;
       }
     }
     const nextAttempt = attempt + 1;
-    if (config.agent.max_attempts !== null && nextAttempt > config.agent.max_attempts) {
+    const setupExhausted = setupFailures !== undefined && setupFailures > MAX_SETUP_RETRIES;
+    if (setupExhausted || (config.agent.max_attempts !== null && nextAttempt > config.agent.max_attempts)) {
       this.deleteDurableRetry(config, issue.id);
       this.appendEpisodeEvent(config, `${issue.identifier}:attempt:${attempt}`, 'workflow.failed', {
         issue_number: issue.number,
         issue_identifier: issue.identifier,
         attempt,
         max_attempts: config.agent.max_attempts,
+        ...(setupExhausted ? { setup_failures: setupFailures, max_setup_retries: MAX_SETUP_RETRIES } : {}),
         reason,
         session_id: retrySessionId,
       });
@@ -5603,6 +5613,7 @@ ${runContext}`;
         issue_number: issue.number,
         attempt,
         max_attempts: config.agent.max_attempts,
+        ...(setupExhausted ? { setup_failures: setupFailures, max_setup_retries: MAX_SETUP_RETRIES } : {}),
         reason,
       });
       if (issue.number) {
@@ -5618,17 +5629,22 @@ ${runContext}`;
             retry_reason: reason,
             labels: [...new Set([...(cur.labels ?? []).filter((label) => ![LABEL_READY, LABEL_RUNNING, LABEL_NEEDS_INFO].includes(label)), LABEL_FAILED])],
             workflow_state: LABEL_FAILED,
+            // A later ready-for-agent starts a fresh setup budget.
+            ...(setupExhausted ? { preparation_failure_count: 0 } : {}),
             finished_at: new Date().toISOString(),
             updated_at: new Date().toISOString(),
           } : null);
         }
         const marker = `<!-- symphony-failure:${issue.identifier} -->`;
         const attempts = config.agent.max_attempts;
+        const summary = setupExhausted
+          ? `Setup failed ${setupFailures} times in a row (${MAX_SETUP_RETRIES} retries) before an agent could start.`
+          : `Autonomous dispatch failed after ${attempts} attempt${attempts === 1 ? '' : 's'}.`;
         const body = [
           marker,
           '### Symphony Failure',
           '',
-          `Autonomous dispatch failed after ${attempts} attempt${attempts === 1 ? '' : 's'}.`,
+          summary,
           '',
           `Reason: ${reason}`,
           workspacePath ? `Workspace: \`${workspacePath}\`` : null,
@@ -5637,7 +5653,7 @@ ${runContext}`;
         ].filter((line): line is string => line !== null).join('\n');
         await new GithubIssueTrackerClient(config.tracker).upsertStatusComment(issue.number, marker, body);
       }
-      return;
+      return false;
     }
     const delayMs = computeBackoffMs(backoffAttempt ?? nextAttempt, config.agent.max_retry_backoff_ms);
     const nextAt = nowMs() + delayMs;
@@ -5709,6 +5725,7 @@ ${runContext}`;
       attempt: nextAttempt,
       reason,
     });
+    return true;
   }
 
   private async refreshProviderUsageLimitChecks(config: WorkflowConfig): Promise<void> {
