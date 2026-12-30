@@ -127,13 +127,50 @@ export function githubUrl(item) {
   return item?.pr_url || item?.issue_url || null;
 }
 
+// `#12`, `repo#12` or `owner/repo#12`, not part of a longer word, path or URL. Six digits is a color.
+const GITHUB_REF = /(?<![\w/#&.-])((?:[\w.-]+\/)?[\w.-]+)?#([1-9]\d{0,4})(?![\w-])/g;
+
+function repoBase(name, repoId, repos) {
+  if (name?.includes('/')) return `https://github.com/${name}`;
+  const repo = repos.find((r) => r.repo_id === (name ?? repoId)) ?? (name ? repos.find((r) => r.repo === name) : null);
+  return repo?.owner && repo?.repo ? `https://github.com/${repo.owner}/${repo.repo}` : null;
+}
+
+/**
+ * Splits text into plain strings and `{ label, url }` GitHub references. A bare `#12` belongs to
+ * `repoId`; a reference to a repository Symphony does not know stays text. GitHub redirects an
+ * `/issues/` URL to the pull request when the number is one.
+ */
+export function githubRefs(text, { repoId = null, repos = [] } = {}) {
+  const source = String(text ?? '');
+  const parts = [];
+  let last = 0;
+  for (const match of source.matchAll(GITHUB_REF)) {
+    const base = repoBase(match[1], repoId, repos);
+    if (!base) continue;
+    if (match.index > last) parts.push(source.slice(last, match.index));
+    parts.push({ label: match[0], url: `${base}/issues/${match[2]}` });
+    last = match.index + match[0].length;
+  }
+  if (last < source.length) parts.push(source.slice(last));
+  return parts;
+}
+
+/** A reminder raised by a loop names its issue only in its text; link it when it names exactly one. */
+function mentionedUrl(item, repos) {
+  if (inboxKind(item) !== 'attention') return null;
+  const text = [item.title, item.required_action, item.detail].filter(Boolean).join('\n');
+  const urls = githubRefs(text, { repoId: item.repo_id, repos }).filter((p) => typeof p !== 'string').map((p) => p.url);
+  return new Set(urls.map((url) => url.toLowerCase())).size === 1 ? urls[0] : null;
+}
+
 // ---------------------------------------------------------------------------
 // Groups
 // ---------------------------------------------------------------------------
 
 const GROUP_ORDER = { you: 0, stuck: 1, limits: 2 };
 
-function attentionEntry(item, group, id) {
+function attentionEntry(item, group, id, repos) {
   return {
     id,
     type: 'attention',
@@ -144,6 +181,8 @@ function attentionEntry(item, group, id) {
     glance: itemGlance(item),
     ref: itemRef(item),
     title: itemTitle(item),
+    url: githubUrl(item) ?? mentionedUrl(item, repos),
+    repos,
     since: item.since,
     repoId: item.repo_id,
     taskKey: item.task_key,
@@ -186,7 +225,7 @@ export function buildInbox(ov, { repo = '', handled = new Set() } = {}) {
       id = `task:${a.task_key}`;
       claimed.add(a.task_key);
     }
-    out[g].push(attentionEntry(a, g, id));
+    out[g].push(attentionEntry(a, g, id, ov.repos ?? []));
   }
 
   for (const r of running) {

@@ -7,7 +7,7 @@ import { h, ui, announce } from '../lib/dom.js';
 import { loadingBlock, errorBlock, extLink } from '../lib/components.js';
 import { isMockMode, postAction } from '../lib/api.js';
 import { selectionFromRoute, selectionHash } from '../lib/router.js';
-import { buildInbox, waitingByRepo, healthLine, stepSelection, inboxKind, mockActionMessage, githubUrl } from '../lib/inbox.js';
+import { buildInbox, waitingByRepo, healthLine, stepSelection, inboxKind, mockActionMessage } from '../lib/inbox.js';
 import { renderSidebar, visibleOrder } from './sidebar.js';
 import { renderHome } from './home.js';
 import { attentionDetail, taskDetail, goneDetail, MAX_TEXT } from './detail.js';
@@ -227,7 +227,7 @@ export function createInboxPage(ctx) {
   function selectedUrl(inbox) {
     const entry = inbox.entries.find((e) => e.id === selection) ?? results.get(selection)?.snapshot;
     if (!entry) return null;
-    return entry.item ? githubUrl(entry.item) : entry.task ? entry.task.pr_url || entry.task.issue_url || null : null;
+    return entry.item ? entry.url : entry.task ? entry.task.pr_url || entry.task.issue_url || null : null;
   }
 
   function render() {

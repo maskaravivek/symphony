@@ -7,7 +7,7 @@ import { tag, extLink, markdownView, reasonView, levelGlyph, loadingBlock, error
 import { agentLabel, tokenSummary, tokenTitle, absTime, lifecycleMeta, taskRef } from '../lib/format.js';
 import { errorMessage } from '../lib/api.js';
 import {
-  actionButtons, acceptsText, noteLabels, afterLine, leadLabel, githubUrl, hasOptions, taskItemRef, activityIsCall,
+  actionButtons, acceptsText, noteLabels, afterLine, leadLabel, githubRefs, hasOptions, taskItemRef, activityIsCall,
 } from '../lib/inbox.js';
 
 const KNOWN_ACTIONS = ['reply', 'approve_plan', 'retry', 'resolve', 'close_issue', 'queue'];
@@ -19,6 +19,12 @@ function kindTag(t) {
 
 function ghLink(url, label = 'Open on GitHub') {
   return url ? extLink(url, label, { className: 'item-gh' }) : null;
+}
+
+/** Text with its `#12` references as links. */
+function refText(text, entry) {
+  return githubRefs(text, { repoId: entry.repoId, repos: entry.repos }).map((part) =>
+    typeof part === 'string' ? part : extLink(part.url, part.label));
 }
 
 function banner(result) {
@@ -53,7 +59,7 @@ export function attentionDetail({ entry, draft, result, evidence, onPick, onNote
   const done = result?.status === 'done';
   const sending = result?.status === 'sending';
   const locked = done || sending;
-  const url = githubUrl(item);
+  const url = entry.url;
   const buttons = actionButtons({ kind, actions, options, picked: draft.picked, note: draft.note });
   const labels = noteLabels(kind, actions, options.length > 0);
   const reviewLink = kind === 'code_review' && url ? h('a.btn.primary', { href: url, target: '_blank', rel: 'noopener noreferrer' }, 'Review on GitHub', h('span', { 'aria-hidden': 'true' }, ' ↗'), h('span.sr-only', ' (opens in a new tab)')) : null;
@@ -159,23 +165,23 @@ export function attentionDetail({ entry, draft, result, evidence, onPick, onNote
       telegram,
       h('span.item-gh-wrap', ghLink(url)),
     ),
-    h('h1.item-title', { id: 'detail-title', tabindex: '-1' }, entry.title),
+    h('h1.item-title', { id: 'detail-title', tabindex: '-1' }, refText(entry.title, entry)),
     h(
       'section.ask',
       { 'aria-labelledby': 'ask-lead' },
       h('p.lead', { id: 'ask-lead' }, leadLabel(item)),
-      h('p.headline', entry.glance),
-      contextBlock(item, entry.glance),
+      h('p.headline', refText(entry.glance, entry)),
+      contextBlock(item, entry),
     ),
     form,
     item.task_key && evidence ? evidence.render({ timelineOpen: !actions.length && entry.group === 'stuck' }) : null,
   );
 }
 
-function contextBlock(item, headline) {
+function contextBlock(item, entry) {
   const parts = [];
   if (item.context && item.context.trim()) parts.push(markdownView(item.context, { className: 'context' }));
-  else if (item.detail && item.detail.trim() && item.detail.trim() !== headline) parts.push(h('p.context', item.detail));
+  else if (item.detail && item.detail.trim() && item.detail.trim() !== entry.glance) parts.push(h('p.context', refText(item.detail, entry)));
   if (item.question?.reason) parts.push(h('p.small.muted', 'Paused because: ', reasonView(item.question.reason)));
   return parts.length ? h('div.context-wrap', parts) : null;
 }
