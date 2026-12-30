@@ -42,7 +42,7 @@ export function runNowMessage(result: RunNowResult, id: string): string {
     case 'already_requested': return `${id} was already queued to run now. It starts as soon as an agent is free.`;
     case 'running': return `${id} is already running or about to retry. Nothing was changed.`;
     case 'paused': return `${id} is waiting for your answer. Reply to it instead of starting a new run.`;
-    case 'failed': return `${id} stopped after a failure. Use Retry on it instead of starting a new run.`;
+    case 'failed': return `${id} stopped after a failure. Use Run loop again on its card instead of starting a new run.`;
     case 'unknown': return `There is no scheduled loop called ${id}.`;
   }
 }

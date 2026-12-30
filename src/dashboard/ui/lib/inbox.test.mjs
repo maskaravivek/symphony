@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  inboxKind, inboxGroup, itemTag, itemGlance, itemRef, itemTitle, githubUrl, githubRefs, buildInbox, waitingByRepo, stepSelection,
+  inboxKind, inboxGroup, itemTag, itemGlance, itemRef, itemTitle, githubUrl, githubRefs, itemLoopId, buildInbox, waitingByRepo, stepSelection,
   composeReply, actionButtons, acceptsText, afterLine, briefSentence, healthLine, repoStateLine, sinceLastLooked, joinList, loopState, activityIsCall,
 } from './inbox.js';
 
@@ -257,4 +257,17 @@ test('a loop reminder links to GitHub when it names exactly one issue', () => {
   assert.equal(url({ title: 'Nothing named', required_action: 'Sign in' }), null);
   assert.equal(url({ title: 'See #5', issue_url: 'https://gh/i/4' }), 'https://gh/i/4', 'the saved address wins');
   assert.equal(url({ kind: 'failed', title: 'Failed after #5' }), null, 'only reminders guess from text');
+});
+
+test('a loop card offers to run the loop again and says that is all it does', () => {
+  const card = att({ kind: 'attention', attention_id: 'a', task_key: 'mdedit/loop/weekly-growth', issue_number: null });
+  assert.equal(itemLoopId(card), 'weekly-growth');
+  assert.equal(itemLoopId(att()), null);
+  assert.equal(itemLoopId({}), null);
+  const labels = (over) => actionButtons({ kind: 'failed', actions: ['retry'], loop: true, ...over }).map((b) => [b.action, b.label]);
+  assert.deepEqual(labels({ kind: 'attention' }), [['retry', 'Run loop again']]);
+  assert.deepEqual(labels({ note: 'skip Ahrefs' }), [['retry', 'Run loop again with this hint']]);
+  assert.match(afterLine(card, ['resolve', 'retry']), /whole weekly-growth loop again.*does not approve or answer.*Dismiss only/);
+  assert.match(afterLine({ ...card, kind: 'failed' }, ['retry']), /weekly-growth loop again.*with your hint/);
+  assert.match(afterLine(att({ kind: 'failed' }), ['retry']), /^A retry posts your hint/, 'issue cards keep Retry');
 });
