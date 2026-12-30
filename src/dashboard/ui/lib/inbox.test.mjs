@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  inboxKind, inboxGroup, itemTag, itemGlance, itemRef, itemTitle, githubUrl, buildInbox, waitingByRepo, stepSelection,
+  inboxKind, inboxGroup, itemTag, itemGlance, itemRef, itemTitle, githubUrl, githubRefs, buildInbox, waitingByRepo, stepSelection,
   composeReply, actionButtons, acceptsText, afterLine, briefSentence, healthLine, repoStateLine, sinceLastLooked, joinList, loopState, activityIsCall,
 } from './inbox.js';
 
@@ -230,4 +230,31 @@ test('a running card leads with its issue title; the latest action goes undernea
   assert.equal(message.activityMono, false);
   assert.equal(legacy.activityMono, true, 'older data without a kind still spots a $ command');
   assert.equal(activityIsCall({ last_activity: 'Bash: ls' }), false, 'without a kind only $ marks a command');
+});
+
+test('GitHub references in card text become links to the right repository', () => {
+  const repos = [{ repo_id: 'mdedit', owner: 'acme', repo: 'mdedit' }, { repo_id: 'site', owner: 'acme', repo: 'pdfkit.app' }, { repo_id: 'local', owner: null, repo: null }];
+  const refs = (text, repoId = 'mdedit') => githubRefs(text, { repoId, repos });
+  const urls = (text, repoId) => refs(text, repoId).filter((p) => typeof p !== 'string').map((p) => p.url);
+  assert.deepEqual(refs('On #2203, approve it'), ['On ', { label: '#2203', url: 'https://github.com/acme/mdedit/issues/2203' }, ', approve it']);
+  assert.deepEqual(urls('PR #7 (site#8), pdfkit.app#9 and other/tool#10.'), [
+    'https://github.com/acme/mdedit/issues/7', 'https://github.com/acme/pdfkit.app/issues/8',
+    'https://github.com/acme/pdfkit.app/issues/9', 'https://github.com/other/tool/issues/10',
+  ]);
+  for (const text of ['color #112233', 'page#top', '#0', 'https://x.test/a#12', '#12px', 'unknown#4', 'no refs', '']) assert.deepEqual(urls(text), [], text);
+  assert.deepEqual(urls('#5', 'local'), [], 'a repository without a GitHub name');
+  assert.deepEqual(urls('#5', null), [], 'an item without a repository');
+  assert.equal(refs('a #1 b unknown#2 c').map((p) => p.label ?? p).join(''), 'a #1 b unknown#2 c', 'no text is lost');
+});
+
+test('a loop reminder links to GitHub when it names exactly one issue', () => {
+  const repos = [{ repo_id: 'mdedit', owner: 'acme', repo: 'mdedit' }];
+  const url = (over) => buildInbox({ repos, attention: [att({
+    kind: 'attention', reason: 'waiting_human', repo_id: 'mdedit', task_key: 'mdedit/loop/weekly-growth', issue_number: null, issue_url: null, ...over,
+  })] }).entries[0].url;
+  assert.equal(url({ title: 'Only pageviews (#2203)', required_action: 'On #2203, approve or decline' }), 'https://github.com/acme/mdedit/issues/2203');
+  assert.equal(url({ title: 'Two choices', required_action: 'Pick #1 or #2' }), null);
+  assert.equal(url({ title: 'Nothing named', required_action: 'Sign in' }), null);
+  assert.equal(url({ title: 'See #5', issue_url: 'https://gh/i/4' }), 'https://gh/i/4', 'the saved address wins');
+  assert.equal(url({ kind: 'failed', title: 'Failed after #5' }), null, 'only reminders guess from text');
 });
