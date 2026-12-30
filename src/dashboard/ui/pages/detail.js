@@ -7,7 +7,7 @@ import { tag, extLink, markdownView, reasonView, levelGlyph, loadingBlock, error
 import { agentLabel, tokenSummary, tokenTitle, absTime, lifecycleMeta, taskRef } from '../lib/format.js';
 import { errorMessage } from '../lib/api.js';
 import {
-  actionButtons, acceptsText, noteLabels, afterLine, leadLabel, githubRefs, hasOptions, taskItemRef, activityIsCall,
+  actionButtons, acceptsText, noteLabels, afterLine, leadLabel, githubRefs, itemLoopId, hasOptions, taskItemRef, activityIsCall,
 } from '../lib/inbox.js';
 
 const KNOWN_ACTIONS = ['reply', 'approve_plan', 'retry', 'resolve', 'close_issue', 'queue'];
@@ -60,7 +60,7 @@ export function attentionDetail({ entry, draft, result, evidence, onPick, onNote
   const sending = result?.status === 'sending';
   const locked = done || sending;
   const url = entry.url;
-  const buttons = actionButtons({ kind, actions, options, picked: draft.picked, note: draft.note });
+  const buttons = actionButtons({ kind, actions, options, picked: draft.picked, note: draft.note, loop: itemLoopId(item) !== null });
   const labels = noteLabels(kind, actions, options.length > 0);
   const reviewLink = kind === 'code_review' && url ? h('a.btn.primary', { href: url, target: '_blank', rel: 'noopener noreferrer' }, 'Review on GitHub', h('span', { 'aria-hidden': 'true' }, ' ↗'), h('span.sr-only', ' (opens in a new tab)')) : null;
 

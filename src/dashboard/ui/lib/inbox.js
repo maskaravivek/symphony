@@ -318,11 +318,18 @@ export function composeReply(option, note) {
   return o || n;
 }
 
+/** Id of the scheduled loop an item came from. One-off jobs share the loop key format but are not loops. */
+const JOB_ID = /^job-[a-f0-9]{8}$/;
+export function itemLoopId(item) {
+  const id = item?.task_key ? splitTaskKey(item.task_key)?.loopId : null;
+  return id && !JOB_ID.test(id) ? id : null;
+}
+
 /**
  * Buttons for an item, in display order. Each: { action, label, disabled, primary, text }.
  * `text` is what would be sent (undefined when nothing is to be sent).
  */
-export function actionButtons({ kind, actions = [], options = [], picked = null, note = '' }) {
+export function actionButtons({ kind, actions = [], options = [], picked = null, note = '', loop = false }) {
   const has = (a) => actions.includes(a);
   // Attention store actions carry no text.
   const text = kind === 'attention' ? '' : composeReply(picked, note);
@@ -339,7 +346,7 @@ export function actionButtons({ kind, actions = [], options = [], picked = null,
     else label = options.length ? 'Pick an option or write a reply' : 'Write a reply to send';
     buttons.push({ action: 'reply', label, disabled: !text, text: text || undefined });
   }
-  if (has('retry')) buttons.push({ action: 'retry', label: typed ? 'Retry with this hint' : 'Retry', disabled: false, text: text || undefined });
+  if (has('retry')) buttons.push({ action: 'retry', label: `${loop ? 'Run loop again' : 'Retry'}${typed ? ' with this hint' : ''}`, disabled: false, text: text || undefined });
   if (has('queue')) buttons.push({ action: 'queue', label: 'Queue for an agent', disabled: false, text: undefined });
   // Closing asks first (see `confirm`): it changes GitHub and nothing here undoes it.
   if (has('close_issue')) {
@@ -382,6 +389,13 @@ export function afterLine(item, actions = []) {
     return loop
       ? `Your answer is recorded for the ${loop} loop and it resumes in the same workspace.`
       : `Your answer is posted as a comment on ${ref} and the agent resumes in the same workspace.`;
+  }
+  const scheduled = itemLoopId(item);
+  if (actions.includes('retry') && scheduled) {
+    const again = `Run loop again starts the whole ${scheduled} loop again at the next poll`;
+    return kind === 'attention'
+      ? `${again}; it does not approve or answer this request. Dismiss only removes this reminder, here and on Telegram.`
+      : `${again}, with your hint, if any.`;
   }
   if (actions.includes('retry') && item?.attention_id && kind === 'attention') return 'Retry asks Symphony to try this again. Dismiss only removes this reminder, here and on Telegram.';
   if (actions.includes('retry')) return `A retry posts your hint, if any, on ${ref} and gives the agent another attempt.`;
