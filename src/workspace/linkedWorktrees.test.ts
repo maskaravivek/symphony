@@ -302,6 +302,35 @@ test('a slot left half-removed is disposable, but missing files beside run state
   assert.match(await protectedWorkReason(slot, config) ?? '', /uncommitted change/);
 });
 
+test('a removal that fails part way can be retried, but a later run in the same workspace is protected again', async t => {
+  const { config, source, slot: pool, root } = await fixture(t), slot = path.join(path.dirname(pool), 'example_app_17');
+  await fs.writeFile(path.join(source, 'NOTES.md'), 'notes');
+  await git(source, 'add', 'NOTES.md'); await git(source, 'commit', '-qm', 'notes fixture');
+  await git(source, 'push', path.join(root, 'remote.git'), 'main');
+  await ensureLinkedWorktree(config, slot);
+  const statePath = path.join(slot, '.symphony', 'run.json');
+  const completed = JSON.stringify({ issue_id: '17', issue_number: 17, status: 'completed', workspace_strategy: 'durable_issue_workspace' });
+  await fs.mkdir(path.dirname(statePath), { recursive: true });
+  await fs.writeFile(statePath, completed);
+  const manager = new WorkspaceManager(config);
+  await git(slot, 'worktree', 'lock', slot); // Makes git refuse the removal.
+  await assert.rejects(manager.cleanWorkspace(slot), /worktree remove/);
+  await git(slot, 'worktree', 'unlock', slot);
+  assert.equal(await fs.readFile(statePath, 'utf8'), completed);
+  await fs.rm(path.join(slot, 'NOTES.md')); // What a killed removal had already deleted.
+  assert.equal(await protectedWorkReason(slot, config), null);
+
+  await fs.writeFile(path.join(slot, 'draft.txt'), 'work');
+  assert.match(await protectedWorkReason(slot, config) ?? '', /uncommitted change/);
+  await fs.rm(path.join(slot, 'draft.txt'));
+  await fs.writeFile(statePath, JSON.stringify({ issue_id: '18', issue_number: 18, status: 'completed' }));
+  assert.match(await protectedWorkReason(slot, config) ?? '', /uncommitted change in NOTES\.md/);
+
+  await fs.writeFile(statePath, completed);
+  await manager.cleanWorkspace(slot);
+  await assert.rejects(fs.access(slot));
+});
+
 test('PR feedback prefers its original linked worktree and falls back to a warm slot without disturbing edits', async t => {
   const {config, slot} = await fixture(t), original = path.join(config.root, '_pool_2');
   await ensureLinkedWorktree(config, slot); await ensureLinkedWorktree(config, original);

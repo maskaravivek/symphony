@@ -1,7 +1,7 @@
 import { unstagedCacheChanges } from '../storage/generatedArtifacts.js';
 import { hasLivePreparation } from './preparation.js';
 import { ensureLinkedWorktree, ownsLinkedWorktree, releaseIdleTaskBranch, removeLinkedWorktree } from './linkedWorktrees.js';
-import { disposableCheckout, protectedWorkReason } from '../storage/checkoutSafety.js';
+import { disposableCheckout, markRemovalInterrupted, protectedWorkReason } from '../storage/checkoutSafety.js';
 import { safeStoragePath } from '../storage/paths.js';
 import { DispatchDeferredError, storagePolicy } from '../storage/policy.js';
 import { execFile } from 'node:child_process';
@@ -257,7 +257,11 @@ export class WorkspaceManager {
     } catch (error) {
       if (archive) {
         await fs.mkdir(workspacePath, { recursive: true });
+        // Tracked .symphony files were restored above; the archive already holds the originals.
+        await fs.rm(path.join(workspacePath, '.symphony'), { recursive: true, force: true });
         await fs.rename(archive, path.join(workspacePath, '.symphony'));
+        // Files already deleted by the failed removal must not look like uncommitted work next time.
+        if (linked) await markRemovalInterrupted(workspacePath);
       }
       throw error;
     }
