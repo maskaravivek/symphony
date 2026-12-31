@@ -46,6 +46,24 @@ async function publishedTagRefs(workspace: string): Promise<string[] | null> {
   }
 }
 
+const REMOVAL_MARKER = 'removal-interrupted.json';
+
+/**
+ * Records that removing this checkout failed after it was judged disposable. The marker is a copy of the
+ * run state at that moment, so it stops applying as soon as another run uses the workspace.
+ */
+export async function markRemovalInterrupted(workspace: string): Promise<void> {
+  const artifacts = path.join(workspace, '.symphony');
+  if (!(await exists(path.join(artifacts, 'run.json')))) return;
+  await fs.copyFile(path.join(artifacts, 'run.json'), path.join(artifacts, REMOVAL_MARKER));
+}
+
+async function removalWasInterrupted(workspace: string): Promise<boolean> {
+  const artifacts = path.join(workspace, '.symphony');
+  const [state, marker] = await Promise.all(['run.json', REMOVAL_MARKER].map(name => fs.readFile(path.join(artifacts, name)).catch(() => null)));
+  return Boolean(state && marker && state.equals(marker));
+}
+
 /** All local branches must be represented in remote-tracking refs. Never fetch or reset here. */
 export async function disposableCheckout(workspace: string, config?: Pick<WorkspaceConfig, 'root' | 'generated_outputs'>): Promise<boolean> {
   return (await protectedWorkReason(workspace, config)) === null;
@@ -64,9 +82,10 @@ export async function protectedWorkReason(workspace: string, config?: Pick<Works
       const uncommitted = (entry: string) => `uncommitted change in ${entry.slice(3)}${entries.length > 1 ? ` (${entries.length} changed files in all)` : ''}`;
       if (!linked) return uncommitted(entries[0]!);
       const caches = new Set(unstagedCacheChanges(dirty));
-      // A slot with no run state whose only changes are missing tracked files is what an
-      // interrupted removal leaves behind. Everything in it is still in Git, so nothing is lost.
-      const halfRemoved = entries.every(entry => entry.startsWith(' D ')) && !(await exists(path.join(workspace, '.symphony', 'run.json')));
+      // Only missing tracked files, in a slot with no run state or one whose own removal failed part way,
+      // is what an interrupted removal leaves behind. Everything in it is still in Git, so nothing is lost.
+      const halfRemoved = entries.every(entry => entry.startsWith(' D '))
+        && (!(await exists(path.join(workspace, '.symphony', 'run.json'))) || await removalWasInterrupted(workspace));
       for (const entry of halfRemoved ? [] : entries) {
         if ((entry.startsWith(' M ') || entry.startsWith(' D ')) && caches.has(entry.slice(3))) continue;
         if (entry === ' M .symphony/verification.json' && await archivedTerminalEvidence(workspace)) continue;
